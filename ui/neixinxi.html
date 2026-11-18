@@ -21,6 +21,11 @@
   另有一条不靠真麦的「文字验证」通道：两席各一个输入框，发送即收住（走真读心 + 真记忆）。
 -->
 <style>
+  /* 云端验收环境自带本机中文字体（运行时资源，不入库）；有系统中文字体时也会正常回退。 */
+  @font-face{font-family:"Noto Sans SC Web";src:url("/fonts/NotoSansSC-Regular.ttf") format("truetype");
+             font-weight:400;font-style:normal;font-display:swap}
+  @font-face{font-family:"Noto Sans SC Web";src:url("/fonts/NotoSansSC-Bold.ttf") format("truetype");
+             font-weight:700 900;font-style:normal;font-display:swap}
   :root{
     --teal:#2fd6c4; --teal-soft:#6ff0e2; --amber:#f0a93b; --amber-soft:#ffc56a;
     --ink:#fbf6ee; --warm:#ffd9ac; --line:rgba(255,255,255,.16);
@@ -50,7 +55,7 @@
       linear-gradient(to top, rgba(0,0,0,.55) 0%, rgba(0,0,0,.10) 38%, rgba(0,0,0,.26) 100%)}
 
   /* ---------- 顶栏：只有「内心戏」和「详情」（设备 / 门限 / 模型都在详情里） ---------- */
-  header{position:absolute;top:30px;left:44px;right:44px;z-index:60;display:flex;align-items:flex-start;
+  header{position:absolute;top:30px;left:44px;right:44px;z-index:90;display:flex;align-items:flex-start;
          justify-content:space-between;pointer-events:none}
   .brand h1{margin:0;font-size:clamp(20px,1.5vw,28px);font-weight:800;letter-spacing:.18em;color:rgba(255,255,255,.92);
             text-shadow:0 2px 12px rgba(0,0,0,.55)}
@@ -139,8 +144,9 @@
                    padding:2px 7px;border-radius:999px}
   #drawer .errors{color:#ffb3b3;font:11px/1.5 var(--mono);white-space:pre-line}
   #drawer .links{display:flex;gap:8px;flex-wrap:wrap}
-  #drawer .links a{color:#9fd8ff;text-decoration:none;border:1px solid rgba(159,216,255,.4);
-                   padding:5px 10px;border-radius:999px;font-size:11.5px}
+  #drawer .links a,#drawer .links .linklike{color:#9fd8ff;text-decoration:none;border:1px solid rgba(159,216,255,.4);
+                   background:none;font:inherit;padding:5px 10px;border-radius:999px;font-size:11.5px;cursor:pointer}
+  #logBtn.active{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.52);color:#fff}
   #drawer img#frameThumb{display:none;width:100%;border-radius:10px;margin:8px 0 4px;border:1px solid rgba(255,255,255,.14)}
   /* 这一拍的判断：一排一件事，有结论写结论，没有就留「—」 */
   .judge-hint{font-size:11px;line-height:1.6;color:rgba(255,255,255,.45);margin:0 0 10px}
@@ -221,14 +227,95 @@
   #drawer .memrow button{border:1px solid rgba(255,255,255,.24);background:rgba(255,255,255,.08);color:#eaf2f8;
                          border-radius:8px;padding:7px 10px;font:inherit;font-size:11.5px;cursor:pointer}
 
-  /* 详情打开：主画面中的字 / 球 / 副驾那一路往左让开抽屉，中间大字不会被截断 */
-  body{--dw:0px}
+  /* 详情抽屉 / 本页日志窗口打开：主画面中的球、大字、字幕往左让开，采集与场次都不动 */
+  body{--dw:0px;--lw:0px}
   body.drawer-open{--dw:440px}
+  body.log-open{--lw:540px}
   body.drawer-open #mindLayer{right:var(--dw)}
-  #carSpeech{width:calc(88% - var(--dw))}
-  #carSpeech{left:calc(50% - var(--dw) / 2)}
-  .orb-stage{left:calc(50% - var(--dw) / 2)}
+  body.log-open #mindLayer{right:var(--lw)}
+  body.drawer-open.log-open #mindLayer{right:calc(var(--dw) + var(--lw))}
+  #carSpeech{width:calc(88% - var(--dw) - var(--lw))}
+  #carSpeech{left:calc((100vw - var(--dw) - var(--lw)) / 2)}
+  .orb-stage{left:calc((100vw - var(--dw) - var(--lw)) / 2)}
   .sub.p{right:calc(44px + var(--dw))}
+  body.log-open .sub{width:calc((100vw - var(--lw) - 76px) / 2);max-width:none}
+  body.log-open .sub.d{left:28px}
+  body.log-open #notice{left:44px;right:calc(var(--lw) + 20px);transform:none;max-width:none}
+  body.log-open .sub.p{left:calc(28px + (100vw - var(--lw) - 76px) / 2 + 20px);right:auto;
+                       text-align:left;border-right:0;border-left:3px solid rgba(240,169,59,.9)}
+
+  /* ---------- 顶栏采集状态：与日志窗口顶部同一份实际状态 ---------- */
+  .live-chip{display:flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.03em;
+             color:rgba(255,255,255,.72);white-space:nowrap}
+  .live-dot{width:7px;height:7px;border-radius:50%;background:#3dcc8a;flex:0 0 auto;
+            box-shadow:0 0 0 0 rgba(61,204,138,.55);animation:pulse 1.8s ease-out infinite}
+  .live-chip.off .live-dot{background:#8a929c;box-shadow:none;animation:none}
+  @keyframes pulse{
+    0%{box-shadow:0 0 0 0 rgba(61,204,138,.55)}
+    70%{box-shadow:0 0 0 7px rgba(61,204,138,0)}
+    100%{box-shadow:0 0 0 0 rgba(61,204,138,0)}
+  }
+
+  /* ---------- 本页「运行日志」窗口：右侧浅色，中轴时间线，不离开内心戏 ---------- */
+  .log-window{position:fixed;top:76px;right:20px;bottom:20px;width:min(520px,calc(100vw - 40px));
+              z-index:95;background:#f4f6f8;color:#1b1d22;border-radius:18px;
+              box-shadow:0 24px 80px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.08);
+              display:flex;flex-direction:column;overflow:hidden;
+              opacity:0;transform:translateX(24px);pointer-events:none;
+              transition:opacity .32s ease,transform .45s cubic-bezier(.22,.8,.28,1)}
+  body.log-open .log-window{opacity:1;transform:none;pointer-events:auto}
+  .lw-head{flex:0 0 auto;padding:16px 18px 12px;background:#f4f6f8;border-bottom:1px solid #e6eaee}
+  .lw-head-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .lw-title{font-size:16px;font-weight:750;letter-spacing:.02em;color:#111}
+  .lw-sub{margin-top:4px;font-size:11px;color:#8a9199;line-height:1.4;overflow-wrap:anywhere}
+  .lw-close{width:28px;height:28px;border-radius:50%;border:none;background:#e8ebef;color:#444;
+            font-size:18px;line-height:1;cursor:pointer;display:grid;place-items:center;flex:0 0 auto}
+  .lw-close:hover{background:#dde3e9;color:#111}
+  .lw-status{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .lw-chip{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid #e2e7ec;
+           border-radius:999px;padding:4px 10px;font-size:11.5px;color:#333;white-space:nowrap}
+  .lw-chip .g{width:6px;height:6px;border-radius:50%;background:#1fad6f;
+              box-shadow:0 0 0 3px rgba(31,173,111,.14);flex:0 0 auto}
+  .lw-chip.off{color:#737b84;background:#f0f2f4}
+  .lw-chip.off .g{background:#9aa3ad;box-shadow:none}
+  .lw-body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:8px 8px 14px;background:#eef1f4}
+  .lw-body::-webkit-scrollbar{width:8px}
+  .lw-body::-webkit-scrollbar-thumb{background:#cbd3da;border-radius:8px}
+  .lw-legend{display:flex;justify-content:space-between;padding:6px 22px 8px;font-size:11px;color:#8a9199}
+  .lw-timeline{position:relative;padding:4px 0 8px}
+  .lw-spine{position:absolute;left:50%;top:8px;bottom:50px;width:2px;margin-left:-1px;
+            background:linear-gradient(#c9d4de,#9db8c8 80%,#7fcaa8)}
+  .lw-row{position:relative;display:grid;grid-template-columns:1fr 78px 1fr;align-items:start;margin:0 0 12px}
+  .lw-cell.left{padding-right:10px}
+  .lw-cell.right{padding-left:10px}
+  .lw-mid{display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:2px;z-index:1}
+  .lw-time{font-size:10px;color:#8a9199;margin-bottom:4px;font-variant-numeric:tabular-nums}
+  .lw-node{width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid #9db0be}
+  .lw-node.green{border-color:#3cb37e}
+  .lw-node.purple{border-color:#8b6cc4}
+  .lw-node.core{background:#3cb37e;border-color:#3cb37e}
+  .lw-who{margin-top:4px;font-size:10.5px;line-height:1.3;color:#5a6370}
+  .lw-card{background:#fff;border-radius:12px;padding:10px 12px 11px;
+           box-shadow:0 1px 2px rgba(20,30,40,.05),0 0 0 1px rgba(20,30,40,.03)}
+  .lw-card.say{background:#eef8f3}
+  .lw-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;
+           margin-bottom:5px;font-size:11px;color:#8a9199}
+  .lw-badge{font-size:10.5px;color:#1f8a5b;background:#e8f7ef;border-radius:999px;padding:1px 7px;white-space:nowrap}
+  .lw-badge.blue{color:#2a6f9a;background:#e8f2f8}
+  .lw-badge.purple{color:#6a4ea3;background:#f1ecf8}
+  .lw-badge.muted{color:#7d858d;background:#eef1f4}
+  .lw-card .lw-text{margin:0;font-size:13.5px;font-weight:650;line-height:1.48;color:#111;
+                    overflow-wrap:anywhere;white-space:pre-line}
+  .lw-card .lw-note{margin:4px 0 0;font-size:11px;font-weight:400;line-height:1.45;color:#8a9199}
+  .lw-empty{padding:36px 24px;text-align:center;color:#7d858d;font-size:12.5px;line-height:1.7}
+  .lw-empty b{display:block;margin-bottom:6px;color:#3d454e;font-size:13.5px}
+  .lw-live{position:relative;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;
+           align-items:center;margin-top:2px;z-index:2}
+  .lw-live .ring{width:12px;height:12px;border-radius:50%;background:#1fad6f;
+                 box-shadow:0 0 0 0 rgba(31,173,111,.5);animation:pulse 1.8s ease-out infinite}
+  .lw-live span{margin-top:6px;font-size:11px;color:#1f8a5b;white-space:nowrap}
+  .lw-live.off .ring{background:#9aa3ad;box-shadow:none;animation:none}
+  .lw-live.off span{color:#7d858d}
 
   @media (max-width:860px){
     header{left:20px;right:20px;top:18px}
@@ -237,6 +324,9 @@
     .orb-stage{top:40%;transform:translate(-50%,-50%) scale(1.15)}
     #carSpeech{top:60%}
     #hint{display:none}
+    .live-chip{display:none}
+    .log-window{top:64px;right:8px;bottom:8px;width:calc(100vw - 16px);border-radius:14px}
+    body.log-open .sub{display:none}
   }
 </style>
 </head>
@@ -249,8 +339,9 @@
   <header>
     <div class="brand"><h1>内心戏</h1><span>车内对话</span></div>
     <div class="top-right">
+      <span class="live-chip" id="liveChip"><span class="live-dot"></span><span id="liveChipText">未开始</span></span>
       <span class="pill" id="modePill">未连服务</span>
-      <a class="pill" href="/log" style="text-decoration:none">运行日志</a>
+      <button class="pill" id="logBtn" type="button" aria-expanded="false" aria-controls="logWindow">运行日志</button>
       <button class="pill" id="drawerBtn">详情</button>
     </div>
   </header>
@@ -408,10 +499,32 @@
     </section>
 
     <section class="links">
-      <a href="/log">运行日志（中轴时间线）</a>
+      <button class="linklike" id="logDrawerBtn" type="button">运行日志（本页窗口）</button>
+      <a href="/log">独立日志页（旧链接）</a>
       <a href="/">← 工程测试台首页</a>
       <a href="/mind">读心页</a>
     </section>
+  </aside>
+
+  <aside class="log-window" id="logWindow" aria-hidden="true" aria-label="运行日志">
+    <div class="lw-head">
+      <div class="lw-head-row">
+        <div>
+          <div class="lw-title">运行日志</div>
+          <div class="lw-sub" id="lwSub">本场中轴时间线</div>
+        </div>
+        <button class="lw-close" id="logClose" type="button" aria-label="关闭运行日志">×</button>
+      </div>
+      <div class="lw-status" id="lwStatus">
+        <span class="lw-chip" id="lwSession"><span class="g"></span>本场进行中</span>
+        <span class="lw-chip" id="lwMic"><span class="g"></span>麦在听</span>
+        <span class="lw-chip" id="lwFrame"><span class="g"></span>画面刚刚更新</span>
+      </div>
+    </div>
+    <div class="lw-body" id="lwBody">
+      <div class="lw-legend"><span>对话中枢 · Agent</span><span>读心 · 画面</span></div>
+      <div id="lwMount"></div>
+    </div>
   </aside>
 </div>
 
@@ -452,7 +565,11 @@
     sceneSummary: '', ghosts: [], lastScene: '',
     // 用户页：中间的球、车说过的话（详情里回溯用）、车此刻是否在说
     island: null, orbState: '', carSpeaking: false, carLog: [],
-    camera: {stream: null, on: false, timer: null, last: null, count: 0},
+    camera: {stream: null, on: false, timer: null, last: null, count: 0,
+             lastSentAt: 0, lastNewAt: 0, lastSent: ''},
+    // 本页「运行日志」窗口：只读同场落盘事件，不 reset、不换场、不碰采集。
+    logWin: {open: false, sessionId: null, live: false, timer: null,
+             data: null, renderKey: '', loading: false, lastError: ''},
     // 文字验证通道（不靠真麦）：一条 WS 一席，发送即收住；会话与真麦那条分开，互不抢 conn。
     text: {sessionId: null, ws: {D: null, P: null}, sending: {D: false, P: false}},
     // 记忆：最近一次「收住写入」、写前快判断「这一次没写」与「查回来」的回执
@@ -493,6 +610,315 @@
       stop.disabled = true;
     }
   }
+  // ---------- 本页「运行日志」窗口：同页右侧，中轴时间线；只读落盘事件，不 reset / 不换场 ----------
+  function lwEsc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[c]);
+  }
+  function lwClock(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '—';
+    const d = new Date(n);
+    return [d.getHours(), d.getMinutes(), d.getSeconds()]
+      .map(x => String(x).padStart(2, '0')).join(':');
+  }
+  function lwCurrentSessionId() {
+    return state.sessionId || state.text.sessionId || state.logWin.sessionId || rememberedLive() || '';
+  }
+  function lwMicSeats() {
+    if (state.phase !== 'listening') return [];
+    return SEATS.filter(seat => {
+      const mic = state.mic[seat];
+      if (!mic) return false;
+      const tracks = mic.stream ? mic.stream.getAudioTracks() : [];
+      const liveTrack = tracks.some(track => track.readyState === 'live');
+      return liveTrack && !!mic.socket && mic.socket.readyState === WebSocket.OPEN;
+    });
+  }
+  function lwFrameStatus() {
+    const at = Number(state.camera.lastSentAt || 0);
+    if (!at) return {text: '画面未开', off: true, age: null};
+    const age = Math.max(0, Date.now() - at);
+    if (state.camera.on && age <= 2500) return {text: '画面刚刚更新', off: false, age};
+    return {text: '画面停在 ' + Math.max(1, Math.round(age / 1000)) + ' 秒前', off: true, age};
+  }
+  function lwSessionState() {
+    const sid = lwCurrentSessionId();
+    // 本页自己开着的场以页面状态为准；只有窗口接的是“没有本页连接”的旧场时，才用日志接口的 live。
+    const activeLocal = !!(state.sessionId || state.text.sessionId);
+    const live = activeLocal ? true : (state.logWin.open && !!state.logWin.live);
+    return {sid, live};
+  }
+  function lwPaintLiveEnd() {
+    const el = $('lwLiveEnd');
+    if (!el) return;
+    const {live} = lwSessionState();
+    const micOn = live && lwMicSeats().length > 0;
+    el.classList.toggle('off', !(live && micOn));
+    const span = el.querySelector('span');
+    if (span) span.textContent = live ? (micOn ? '正在听…' : '本场进行中 · 麦不在听') : '本场已结束';
+  }
+  function lwPaintStatus() {
+    const {sid, live} = lwSessionState();
+    const micSeats = live ? lwMicSeats() : [];
+    const micOn = micSeats.length > 0;
+    const frame = lwFrameStatus();
+    const micText = micOn
+      ? ('麦在听' + (micSeats.length === SEATS.length ? ' · 双席' : ' · ' + micSeats.map(s => SEAT_NAME[s]).join('、')))
+      : '麦不在听';
+    const sessionText = !sid ? '未开始' : (live ? '本场进行中' : '本场已结束');
+
+    const chip = $('liveChip');
+    const chipText = $('liveChipText');
+    if (chip && chipText) {
+      chipText.textContent = !sid ? '未开始' : (micText + ' · ' + frame.text);
+      chip.classList.toggle('off', !live || !micOn || frame.off);
+    }
+
+    const sessionEl = $('lwSession');
+    if (sessionEl) {
+      sessionEl.innerHTML = '<span class="g"></span>' + lwEsc(sessionText);
+      sessionEl.classList.toggle('off', !live);
+      sessionEl.dataset.live = live ? '1' : '0';
+    }
+    const micEl = $('lwMic');
+    if (micEl) {
+      micEl.innerHTML = '<span class="g"></span>' + lwEsc(micText);
+      micEl.classList.toggle('off', !micOn);
+      micEl.dataset.mic = micOn ? '1' : '0';
+      micEl.dataset.seats = micSeats.join('');
+    }
+    const frameEl = $('lwFrame');
+    if (frameEl) {
+      frameEl.innerHTML = '<span class="g"></span>' + lwEsc(frame.text);
+      frameEl.classList.toggle('off', frame.off);
+      frameEl.dataset.ageMs = frame.age == null ? '' : String(frame.age);
+    }
+    const sub = $('lwSub');
+    if (sub) {
+      const created = state.logWin.data && state.logWin.data.session;
+      sub.textContent = sid
+        ? ((created && created.created) ? created.created + ' · ' : '') + sid
+        : '本场中轴时间线';
+    }
+    lwPaintLiveEnd();
+  }
+  function lwCardHTML(item) {
+    const badge = item.badge
+      ? '<span class="lw-badge ' + lwEsc(item.badgeCls || '') + '">' + lwEsc(item.badge) + '</span>'
+      : '';
+    return '<article class="lw-card' + (item.cardCls ? ' ' + item.cardCls : '') + '">' +
+      '<div class="lw-meta"><span>' + lwEsc(item.title) + '</span>' + badge + '</div>' +
+      '<p class="lw-text">' + lwEsc(item.text) + '</p>' +
+      (item.note ? '<p class="lw-note">' + lwEsc(item.note) + '</p>' : '') +
+      '</article>';
+  }
+  function lwRowHTML(item) {
+    const left = item.side === 'left'
+      ? '<div class="lw-cell left">' + lwCardHTML(item) + '</div>'
+      : '<div class="lw-cell left"></div>';
+    const right = item.side === 'right'
+      ? '<div class="lw-cell right">' + lwCardHTML(item) + '</div>'
+      : '<div class="lw-cell right"></div>';
+    return '<div class="lw-row" data-kind="' + lwEsc(item.kind) + '" data-seq="' + lwEsc(item.seq) + '">' +
+      left +
+      '<div class="lw-mid"><div class="lw-time">' + lwEsc(lwClock(item.at)) + '</div>' +
+      '<div class="lw-node ' + lwEsc(item.tone || '') + '" aria-hidden="true"></div>' +
+      '<div class="lw-who">' + lwEsc(item.who || '') + '</div></div>' +
+      right + '</div>';
+  }
+  function lwBuildItems(events) {
+    const runHasAgent = {};
+    const gateSeen = {};
+    events.forEach(e => {
+      const p = e.payload || {};
+      if (e.kind === 'run_end') {
+        const run = p.run_id || '';
+        if (!run) return;
+        if (p.said) runHasAgent[run] = true;
+      }
+      if (e.kind === 'main' && p.name === 'au_executed' && p.run_id) runHasAgent[p.run_id] = true;
+    });
+    const items = [];
+    events.forEach(e => {
+      const p = e.payload || {};
+      const seat = SEAT_NAME[p.seat] || '';
+      if (e.kind === 'utterance') {
+        items.push({side: 'left', kind: 'speech', at: e.at, seq: e.seq, seat: p.seat,
+          who: seat || '人', tone: 'green', title: (seat || '人') + '说',
+          text: p.text || '', badge: '已收住', badgeCls: '', cardCls: 'say', note: ''});
+        return;
+      }
+      if (e.kind === 'eot') {
+        const label = p.label_cn || ({complete: '说完', cut: '截断', wait: '没说完'})[p.label] || '未记录';
+        const text = p.label === 'complete' ? '这句已经说完，进入下一步。'
+          : (p.label === 'cut' ? '判停给了「截断」，先等一小段再收口。'
+            : '判停觉得还没说完，继续听。');
+        items.push({side: 'left', kind: 'eot', at: e.at, seq: e.seq, seat: p.seat,
+          who: '判停', tone: 'green', title: '判停', text: text,
+          badge: label, badgeCls: p.label === 'complete' ? '' : 'muted', note: ''});
+        return;
+      }
+      if (e.kind === 'mind') {
+        const summary = String(p.summary || '').trim();
+        if (!summary) return;
+        const revision = Number(p.revision || 0);
+        items.push({side: 'right', kind: 'mind', at: e.at, seq: e.seq,
+          who: '读心', tone: 'purple', title: revision > 1 ? '读心更新' : '读心',
+          text: summary, badge: '有输出', badgeCls: 'purple',
+          note: p.engine || p.source || ''});
+        return;
+      }
+      if (e.kind !== 'main') return;
+      const run = p.run_id || '';
+      if (['gate_decision', 'gate_open', 'gate_context_only'].includes(p.name)) {
+        if (gateSeen[run]) return;
+        gateSeen[run] = true;
+        const route = (p.data || {}).route;
+        const opened = route === 'agent' || p.name === 'gate_open';
+        items.push({side: 'left', kind: 'gate', at: e.at, seq: e.seq, seat: p.seat,
+          who: '办理', tone: 'green', title: '开闸办理',
+          text: opened ? '已交主链办理。' : '只记上下文，不办理。',
+          badge: opened ? '开闸' : '仅记录', badgeCls: opened ? 'blue' : 'muted', note: ''});
+        return;
+      }
+      if (p.name === 'au_executed') {
+        const d = p.data || {};
+        const text = String(d.spoken || (d.kind === 'ask_user' ? (d.arguments || {}).question : '') || '').trim();
+        items.push({side: 'left', kind: 'agent', at: e.at, seq: e.seq, seat: p.seat,
+          who: '车', tone: 'core', title: d.kind === 'ask_user' ? '车回问' : '车回话',
+          text: text || '主链这一趟没有给出对人说的话。',
+          badge: text ? '已上屏' : '未说话', badgeCls: text ? '' : 'muted', note: ''});
+        return;
+      }
+      if (p.name === 'au_decided' && run && !runHasAgent[run]) {
+        runHasAgent[run] = true;
+        items.push({side: 'left', kind: 'agent-decided', at: e.at, seq: e.seq, seat: p.seat,
+          who: '车', tone: 'core', title: 'Agent 决定',
+          text: '主链已决定，但这一趟还没有给出对人说的话。',
+          badge: '未说话', badgeCls: 'muted', note: ''});
+      }
+    });
+    events.forEach(e => {
+      if (e.kind !== 'run_end') return;
+      const p = e.payload || {};
+      const run = p.run_id || '';
+      if (!run || runHasAgent[run]) return;
+      const missing = p.missing || [];
+      if (!missing.length) return;
+      items.push({side: 'left', kind: 'gap', at: e.at, seq: e.seq, seat: p.seat,
+        who: '关联', tone: 'green', title: '关联缺口',
+        text: '主链这一趟没有返回：' + missing.join('、'),
+        badge: '未返回', badgeCls: 'muted', note: '缺失照实标出，不补造结论。'});
+    });
+    items.sort((a, b) => (a.at - b.at) || (a.seq - b.seq));
+    return items;
+  }
+  function lwLiveEndHTML() {
+    const {live} = lwSessionState();
+    const micOn = live && lwMicSeats().length > 0;
+    const text = live ? (micOn ? '正在听…' : '本场进行中 · 麦不在听') : '本场已结束';
+    return '<div class="lw-live' + (live && micOn ? '' : ' off') + '" id="lwLiveEnd">' +
+      '<div class="ring"></div><span>' + lwEsc(text) + '</span></div>';
+  }
+  function lwRender(data) {
+    const mount = $('lwMount');
+    if (!mount) return;
+    const body = $('lwBody');
+    const stick = body ? (body.scrollHeight - body.scrollTop - body.clientHeight < 80) : true;
+    const items = data ? lwBuildItems(data.events || []) : [];
+    if (!items.length) {
+      const live = data && data.live;
+      mount.innerHTML = '<div class="lw-empty"><b>' +
+        (live ? '本场刚开始，还没有事件' : (data ? '这场没有可显示的事件' : '还没有本场会话')) +
+        '</b>' +
+        (data
+          ? '说一句、或等画面更新后，判停、办理、车回话会按发生顺序长在这里。'
+          : '先在内心戏里开始一场，窗口会自己接上同一场，不会换场。') +
+        '</div>' + lwLiveEndHTML();
+    } else {
+      mount.innerHTML = '<div class="lw-timeline"><div class="lw-spine"></div>' +
+        items.map(lwRowHTML).join('') + lwLiveEndHTML() + '</div>';
+    }
+    if (body && stick) body.scrollTop = body.scrollHeight;
+  }
+  async function lwResolveSession() {
+    let sid = state.sessionId || state.text.sessionId || state.logWin.sessionId || rememberedLive() || '';
+    if (sid) return sid;
+    try {
+      const sessions = await fetchLiveSessions();
+      const remembered = rememberedLive();
+      const found = sessions.find(item => item.session_id === remembered) || sessions[0];
+      sid = (found && found.session_id) || '';
+    } catch (error) { sid = ''; }
+    if (sid) state.logWin.sessionId = sid;
+    return sid;
+  }
+  async function lwRefresh(force) {
+    if (!state.logWin.open || state.logWin.loading) { lwPaintStatus(); return; }
+    state.logWin.loading = true;
+    try {
+      const sid = await lwResolveSession();
+      if (!sid) {
+        state.logWin.data = null;
+        state.logWin.live = false;
+        state.logWin.renderKey = '';
+        lwRender(null);
+        lwPaintStatus();
+        return;
+      }
+      state.logWin.sessionId = sid;
+      const response = await fetch('/api/neixinxi/log/' + encodeURIComponent(sid), {cache: 'no-store'});
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || ('HTTP ' + response.status));
+      state.logWin.data = body;
+      state.logWin.live = !!body.live;
+      state.logWin.lastError = '';
+      const events = body.events || [];
+      const key = sid + '|' + events.length + '|' + (events.length ? events[events.length - 1].seq : 0) + '|' + (body.live ? 1 : 0);
+      if (force || key !== state.logWin.renderKey) {
+        state.logWin.renderKey = key;
+        lwRender(body);
+      }
+      lwPaintStatus();
+      paintTextLive();
+    } catch (error) {
+      state.logWin.lastError = error.message || String(error);
+      if (force) lwRender(null);
+      lwPaintStatus();
+    } finally {
+      state.logWin.loading = false;
+    }
+  }
+  function lwOpen() {
+    if (state.logWin.open) return;
+    setDrawer(false);
+    state.logWin.open = true;
+    document.body.classList.add('log-open');
+    const button = $('logBtn');
+    if (button) { button.classList.add('active'); button.setAttribute('aria-expanded', 'true'); }
+    const panel = $('logWindow');
+    if (panel) panel.setAttribute('aria-hidden', 'false');
+    lwPaintStatus();
+    lwRefresh(true);
+    state.logWin.timer = setInterval(() => lwRefresh(false), 1000);
+  }
+  function lwClose() {
+    if (!state.logWin.open) return;
+    state.logWin.open = false;
+    document.body.classList.remove('log-open');
+    const button = $('logBtn');
+    if (button) { button.classList.remove('active'); button.setAttribute('aria-expanded', 'false'); }
+    const panel = $('logWindow');
+    if (panel) panel.setAttribute('aria-hidden', 'true');
+    if (state.logWin.timer) { clearInterval(state.logWin.timer); state.logWin.timer = null; }
+    lwPaintStatus();
+  }
+  function lwToggle() {
+    if (state.logWin.open) lwClose(); else lwOpen();
+  }
+
   async function fetchLiveSessions() {
     const response = await fetch('/api/neixinxi/live', {cache: 'no-store'});
     const body = await response.json().catch(() => ({}));
@@ -1511,6 +1937,8 @@
     SEATS.forEach(seat => paintMicName(seat));
     paintMicMode();
     paintStartButton();
+    lwPaintStatus();
+    if (state.logWin.open) lwRefresh(false);
   }
 
   function stop() {
@@ -1524,6 +1952,8 @@
     clearNotice();
     paintStartButton();
     if (sessionId) endLiveSession(sessionId);
+    lwPaintStatus();
+    if (state.logWin.open) lwRefresh(false);
   }
 
   $('micMode').addEventListener('change', event => {
@@ -1705,6 +2135,7 @@
       $('camBtn').innerHTML = '<span class="camstat"></span>画面 · 彩色原画';
       state.camera.timer = setInterval(sendFrame, 1000);
       if (!state.camera.last) $('d-frame').textContent = '（开画面后按 1 帧/秒送读心）';
+      lwPaintStatus();
     } catch (error) {
       addError('打开摄像头失败：' + error.message);
     }
@@ -1718,6 +2149,7 @@
     $('fallback').style.display = 'block';
     $('camBtn').classList.remove('on');
     $('camBtn').innerHTML = '<span class="camstat"></span>画面 · 未开';
+    lwPaintStatus();
   }
   $('camBtn').addEventListener('click', () => state.camera.on ? cameraOff() : cameraOn());
 
@@ -1758,9 +2190,15 @@
     state.camera.last = image; state.camera.count += 1;
     socket.send(JSON.stringify({cmd: 'frame', image: image, w: cw, h: ch,
                                 brightness: brightness, motion: 0}));
+    state.camera.lastSentAt = Date.now();
+    if (image !== state.camera.lastSent) {
+      state.camera.lastSent = image;
+      state.camera.lastNewAt = state.camera.lastSentAt;
+    }
     $('frameThumb').src = image;
     $('frameThumb').style.display = 'block';
     $('d-frame').textContent = '已送 ' + state.camera.count + ' 帧 · 320×180 彩色 JPEG（与屏上同一取景）';
+    lwPaintStatus();
   }
 
   // ---------- 文字验证：两席输入框 → 文字通道（发送即收住，走真读心 + 真记忆） ----------
@@ -1936,12 +2374,19 @@
 
   // ---------- 抽屉 ----------
   function setDrawer(open) {
+    if (open && state.logWin.open) lwClose();   // 右侧空间冲突：先收日志窗口，不跳页、不中断采集
     $('drawer').classList.toggle('open', !!open);
     document.body.classList.toggle('drawer-open', !!open);
     if (open) loadHub();
   }
   $('drawerBtn').addEventListener('click', () => setDrawer(!$('drawer').classList.contains('open')));
   $('drawerClose').addEventListener('click', () => setDrawer(false));
+
+  // ---------- 运行日志窗口：本页开关，地址不动 ----------
+  $('logBtn').addEventListener('click', lwToggle);
+  $('logClose').addEventListener('click', lwClose);
+  $('logDrawerBtn').addEventListener('click', () => { setDrawer(false); lwOpen(); });
+  setInterval(lwPaintStatus, 1000);
 
   // 正常入口就是真判断（8009 同一套模型）；`?eot=offline` 是留给联调的离线测试入口，
   // 离线时详情里照实标「离线替身」，不冒充真判断。
@@ -1980,8 +2425,9 @@
     if (state.phase !== 'listening') return;
     if (state.noticeKind && state.noticeKind !== 'gate') return;   // 中断/出错通告优先，别被盖掉
     const now = performance.now();
+    const active = activeSeats();
     let over = false;
-    SEATS.forEach(seat => { if (!state.quiet[seat] && state.level[seat] > -89) over = true; });
+    active.forEach(seat => { if (!state.quiet[seat] && state.level[seat] > -89) over = true; });
     if (over) {
       state.lastOverAt = now;
       if (state.noticeKind === 'gate') clearNotice();
@@ -1989,10 +2435,12 @@
     }
     if (!state.lastOverAt) state.lastOverAt = state.listeningSince;
     if (now - state.lastOverAt < GATE_QUIET_MS) return;
-    const parts = SEATS.map(seat => SEAT_NAME[seat] + ' '
+    const parts = active.map(seat => SEAT_NAME[seat] + ' '
       + (state.level[seat] > -89 ? state.level[seat].toFixed(0) + ' dBFS' : '没声音')
       + ' / 降噪线 ' + state.threshold[seat] + ' dBFS');
-    setNotice('gate', '两席都在降噪线以下，只有底噪',
+    const gateTitle = active.length > 1 ? '两席都在降噪线以下，只有底噪'
+      : ((SEAT_NAME[active[0]] || '这一路') + '在降噪线以下，只有底噪');
+    setNotice('gate', gateTitle,
       parts.join(' · ') + ' —— 底噪不会被送进识别；说话很小声时把顶栏的降噪线往下调（例如 -55 dBFS）会更稳');
   }
 

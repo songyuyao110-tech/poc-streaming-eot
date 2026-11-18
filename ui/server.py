@@ -1,5 +1,6 @@
 """Loopback-only PoC UI; reuse the existing single-utterance pipeline."""
 from collections import deque
+import hashlib
 import json
 import math
 import os
@@ -1955,11 +1956,39 @@ def _neixinxi_wait_windows():
     return int(cfg.cut_wait_ms), int(cfg.think_wait_ms)
 
 
+class _NeixinxiFakeAsr:
+    """验收 seam 用的空识别流：只保持「采集通道活着」，不出字。
+
+    云端没有 ASR 凭据时，浏览器假麦仍能把 PCM 推进来；本类按真实流的
+    `push/poll/finish/close` 形状接住，页面因此能停在「麦在听」。
+    文字/回话仍走 `/api/neixinxi/say` + 同一条主链，不靠它伪造识别结果。
+    """
+
+    def __init__(self, rate, seat):
+        self.rate = rate
+        self.seat = seat
+        self.closed = False
+
+    def push(self, frame):
+        return None
+
+    def poll(self):
+        return []
+
+    def finish(self):
+        return []
+
+    def close(self):
+        self.closed = True
+
+
 def _neixinxi_asr_factory():
     """两路各一份独立 ASRStream（与主 UI 真麦同一条识别后端，凭据只从环境读、不打印）。"""
     from asr.asr_stream import ASRStream
     if NEIXINXI_ASR_FACTORY is not None:
         return NEIXINXI_ASR_FACTORY
+    if os.environ.get("NEIXINXI_FAKE_ASR") == "1":
+        return lambda rate, seat: _NeixinxiFakeAsr(rate, seat)
     return lambda rate, seat: ASRStream(rate)
 
 
@@ -2049,10 +2078,16 @@ class NeixinxiZoom:
         self.last_word_ms = {seat: -10 ** 9 for seat in DUAL_SEATS}
         self.consume_lock = RLock()
         # 画面：最近一帧彩色 data URI（页面采好的原样），只由 driver 喂给读心。
+        # `frame_at_ms` 只在**画面真的变了**时更新；同一张图每秒重发不刷新它。
         self.frame_latest = None
         self.frame_at_ms = -1
+        self.frame_received_at_ms = -1
         self.frame_count = 0
         self.frame_dirty = False
+        self.frame_fingerprint = ""
+        # 同一张图只送读心一次：页面摄像头每秒送一帧，画面没变时不重复读、不重复存图。
+        self.mind_frame_fingerprint = ""
+        self.mind_logged_frame_fingerprint = ""
         self.frame_lock = Lock()
         # 这一份读心（两路共用）+ 判停来源；`_hub_probe_eot` 与调试页同一条判定口径。
         self.mind = _hub_mind(session_id, self.model)
@@ -2136,11 +2171,26 @@ class NeixinxiZoom:
 
     # ---- 画面：同一路摄像头，两席读心共用 ----
     def put_frame(self, frame):
+        """收一帧：**同一张图不重复算新画面**。
+
+        页面按 1 帧/秒送，画面没变时 data URI 也一样。只有图真的变了才推进 `frame_at_ms`
+        并置 dirty；否则只记「这一秒还收到帧」（给状态用），不触发读心、不存新图。
+        """
+        image = str((frame or {}).get("image") or "")
+        if not image:
+            return False
+        fingerprint = hashlib.sha1(image.encode("utf-8")).hexdigest()
+        now = self.now_ms()
         with self.frame_lock:
+            self.frame_received_at_ms = now
+            if fingerprint == self.frame_fingerprint:
+                return False
+            self.frame_fingerprint = fingerprint
             self.frame_latest = frame
-            self.frame_at_ms = self.now_ms()
+            self.frame_at_ms = now
             self.frame_count += 1
             self.frame_dirty = True
+            return True
 
     def take_frame(self):
         with self.frame_lock:
@@ -2150,12 +2200,21 @@ class NeixinxiZoom:
             return self.frame_latest
 
     def frame_for_mind(self):
-        """出字这一拍随字送进读心的帧：只有最近 DUAL_FRAME_FRESH_MS 内收到过才算画面在送。"""
+        """出字这一拍随字送进读心的帧：只有最近收到、且**还没送过读心**的新图才算。
+
+        同一张图连续送来（画面没变）不会再次进入读心；没有新画面时宁可只送文字，
+        也不拿最后一帧反复出结果、再存成一张“新”图。
+        """
         with self.frame_lock:
             frame = self.frame_latest
             if frame is None or self.frame_at_ms < 0:
                 return None
-            return frame if self.now_ms() - self.frame_at_ms <= DUAL_FRAME_FRESH_MS else None
+            if self.now_ms() - self.frame_at_ms > DUAL_FRAME_FRESH_MS:
+                return None
+            if not self.frame_fingerprint or self.frame_fingerprint == self.mind_frame_fingerprint:
+                return None
+            self.mind_frame_fingerprint = self.frame_fingerprint
+            return frame
 
     def feed_mind(self, seat, text, final=False):
         """这一路出字进本会话那份读心：把「最近这一帧」一起送进去（读心自己不判停）。"""
@@ -2175,8 +2234,16 @@ class NeixinxiZoom:
         if fingerprint == self.mind_pushed:
             return
         self.mind_pushed = fingerprint
-        # 这份场景配的那张图：用「最近一次真的落地了」的读心请求帧（不受下一版 pending 影响）
+        # 这份场景配的那张图：用「最近一次真的落地了」的读心请求帧（不受下一版 pending 影响）。
+        # 日志只把**第一次出现**的这张图存成帧；同一张旧图不再重复存，也不把时间线刷长。
         frame = self.mind.last_frame()
+        log_frame = frame
+        if frame and frame.get("image"):
+            frame_fp = hashlib.sha1(str(frame.get("image")).encode("utf-8")).hexdigest()
+            if frame_fp == self.mind_logged_frame_fingerprint:
+                log_frame = None
+            else:
+                self.mind_logged_frame_fingerprint = frame_fp
         event = {"event": "mind_scene", "t_ms": self.now_ms(), "shared": True,
                  "scene": scene, "frame": frame, "model": self.model}
         self._on_event(event)
@@ -2200,7 +2267,7 @@ class NeixinxiZoom:
         del self.mind_trace[:-8]
         if self.log is not None:
             try:
-                self.log.record_mind(scene, frame, self.model, event["t_ms"])
+                self.log.record_mind(scene, log_frame, self.model, event["t_ms"])
             except Exception as error:  # noqa: BLE001 - 日志故障不回写产品页
                 app.logger.warning("neixinxi log mind failed: %s", type(error).__name__)
 
@@ -2442,11 +2509,16 @@ class NeixinxiZoom:
             # 一句一趟：只送这一句的**一版终稿**（不再用逐字脚本回放）。
             # 逐字回放会让主链按每个中间版本反复决策（实测 4000+ 次），既不是「一句一办」，
             # 也会把日志灌满中间事件。`updates` 是主链接口本来就支持的入参。
-            body = json.dumps({"seats": {seat: {
+            payload = {"seats": {seat: {
                 "updates": [{"t_ms": 0, "text": text, "final": True}],
                 "vad": [{"t_ms": 0, "kind": "speech_start"},
                         {"t_ms": 1, "kind": "speech_end"}],
-            }}}, ensure_ascii=False).encode()
+            }}}
+            # 验收 seam：云端没有 LLM 凭据时用 `NEIXINXI_FORMAL_MOCK=1` 走主链自带的离线
+            # mock（判停/选工具/决策同形）；默认不开，正式路径仍是真判断 + 真 Agent。
+            if os.environ.get("NEIXINXI_FORMAL_MOCK") == "1":
+                payload["mock"] = True
+            body = json.dumps(payload, ensure_ascii=False).encode()
             req = urllib.request.Request(
                 "http://127.0.0.1:%d/api/session/dual/stream" % PORT, data=body,
                 headers={"Content-Type": "application/json"})
@@ -3284,9 +3356,8 @@ class NeixinxiZoom:
     def driver(self):
         level_at = -10 ** 9
         while not self.done:
-            # 读心循环第 ④ 种：没人说话、距上一份场景满 10 秒 → 兜底再出一份（与冷场无关）
-            if self.mind.maybe_idle_fallback():
-                self.push_mind_scenes()
+            # 内心戏页不再按「满 10 秒」拿最后一帧兜底读心：没有新画面就不重复出结果、
+            # 不重复存图。读心只由新画面 / 新的一句收住触发。
             frame = self.take_frame()
             if frame:
                 snap = _mind_ingest(self.mind, frame, None, False)
