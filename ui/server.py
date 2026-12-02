@@ -47,10 +47,13 @@ if os.environ.get("POC_ALLOW_LOCAL_LITELLM") == "1":
             raise FileNotFoundError("Local LiteLLM model unavailable")
 
     _cpr.existing_slow_configuration = _poc_existing_slow_configuration
+from hub_speech import HubSpeech          # 中枢出声接线（判断全走 gate/ 现成那批，不新判）
 import poi_recall                         # 高德 POI 搜索（card_recall 只负责「按名搜对那一条」）
 import card_recall                        # 8 卡判断层：收住后模型看「人话 + 读心」决定出哪种召回卡
-from hub_speech import HubSpeech          # 中枢出声接线（判断全走 gate/ 现成那批，不新判）
 from neixinxi_log import NeixinxiLogReader, NeixinxiLogWriter
+from seed_session import NeixinxiSeedSession  # SeedRealtime 旁支（单麦 + 摄像头直入，独立于原方案）
+from seed.seed_realtime import (status as seed_realtime_status,
+                                 DEFAULT_OUTPUT_RATE, OUTPUT_FORMAT, MODEL_NAME)
 
 app = Flask(__name__)
 app.json.ensure_ascii = False
@@ -2125,6 +2128,7 @@ class NeixinxiZoom:
         self.speech = HubSpeech(self.mind, DUAL_SEATS,
                                 mode="model" if self.eot_mode == "real" else "rule")
         self.hub_version = {seat: None for seat in DUAL_SEATS}   # 最近一版：判停读完按它回填
+        self.car_log: list = []                                  # 车说过的最近几句（详情对照）
         # 目的地召回：这一席最近一句已召回过的原话（归一化后）。同句不重复召回；后台线程跑高德，不堵判停。
         self.poi_sent = {seat: "" for seat in DUAL_SEATS}
         self.poi_city = str(os.environ.get("POI_DEFAULT_CITY", poi_recall.DEFAULT_CITY) or "").strip() or poi_recall.DEFAULT_CITY
@@ -2134,7 +2138,6 @@ class NeixinxiZoom:
         self.card_sent = {seat: "" for seat in DUAL_SEATS}
         self.card_items = {seat: {} for seat in DUAL_SEATS}
         self.recall_gen = {seat: 0 for seat in DUAL_SEATS}
-        self.car_log: list = []                                  # 车说过的最近几句（详情对照）
 
     # ---- 派发 / 时钟 ----
     def _on_event(self, event):
@@ -2686,12 +2689,13 @@ class NeixinxiZoom:
         except Exception:
             pass
         self.push_mind_scenes()
-        self._recall_card(seat, text)
         self.settle_memory(seat, text, now)
+        self._recall_card(seat, text)
         self.speech.note_turn_closed(seat)
         with self.formal_lock:
             self._formal_enqueue(seat, text)
         Thread(target=self._maybe_formal, args=(seat,), daemon=True).start()
+
     # ---- 主动召回卡：收住后等读心落地 → 先过「是不是在对车说」→ 再过 8 卡判断（后台线程，不堵判停/读心） ----
     def _recall_card(self, seat, text):
         """这句收住：排队一次 8 卡召回（原话级去重）。判断全在后台线程做，不堵判停 / 读心。"""
@@ -2871,7 +2875,6 @@ class NeixinxiZoom:
                     "line": intent.get("note_text") or "", "meta": "对人叮嘱里听到的提醒",
                     "button": "记一下", "dedup_key": self._card_key(intent)}
         return None
-
 
     # ---- 记忆：收住之后 → 读心落地 → 写前快判断 → 通过才落一刀；页面显示「记忆里查回来」的内容 ----
     @staticmethod
@@ -3548,8 +3551,8 @@ class NeixinxiZoom:
             pass
         # 记忆：收住只是「有资格」——先攒句，等这次收住触发的读心落地，再做写前快判断；
         # 通过才写一刀，写完把记忆查回来推页面（同一条写入路径 / 同一套送法；不收住不写）。
-        self._recall_card(seat, text)
         self.settle_memory(seat, text, self.now_ms())
+        self._recall_card(seat, text)
         # 这一句收住：轮次 +1，冷场从「中枢最后一句」或「人最后一句」起算（与主链同一条）
         self.speech.note_turn_closed(seat)
         # 正式答复：这一句原话交给中枢那一路判断（要回答才开闸，由主链那一趟决定）
@@ -4148,7 +4151,121 @@ def neixinxi_reset():
     zoom = NEIXINXI_SESSIONS.pop(session_id, None) if session_id else None
     if zoom is not None:
         zoom.close()
-    return jsonify({"ok": True, "dropped": bool(zoom)})
+    seed = SEED_SESSIONS.pop(session_id, None) if session_id else None
+    if seed is not None:
+        seed.close()
+    return jsonify({"ok": True, "dropped": bool(zoom or seed)})
+
+
+# ---------- SeedRealtime 旁支（/neixinxi 的「方案开关」切到 SeedRealtime 时走这里） ----------
+#
+# 一条浏览器 WS（/api/neixinxi/seed）↔ 一个 SeedRealtimeClient：单声道 16k/20ms PCM + 摄像头帧
+# 直入 Doubao-Seed-Realtime-1.0，模型自己听、看、判断接话并出声。字幕/回复/音频/工具/错误回给页面。
+# 不建 TurnSession、不接旧 Agent / 真实工具 / 记忆 / 任务；只记录真实发生的连通/音视频/回复/错误/模拟工具。
+# 缺 SeedRealtime 凭据时按环境回落 mock（页面/回执照实标 mode=mock，不冒充真链）。
+
+SEED_SESSIONS: dict = {}
+
+
+def _join_neixinxi_seed(session_id):
+    seed = SEED_SESSIONS.get(session_id)
+    if seed is None or seed.done:
+        raise ValueError("unknown or expired neixinxi seed session: " + str(session_id))
+    seed.start()          # start() 自身做幂等：只 connect + 起 driver 一次
+    return seed
+
+
+@app.get("/api/neixinxi/seed/status")
+def neixinxi_seed_status():
+    """SeedRealtime 旁支的全局状态：只报「真链凭据齐不齐 / 走不走 mock / 缺哪些配置名」，
+    不含任何密钥、不打印 app_id / token。"""
+    return jsonify({"status": seed_realtime_status(), "live": [
+        {"session_id": s.session_id, "mode": s.client.mode}
+        for s in SEED_SESSIONS.values() if not s.done]}), 200
+
+
+@app.post("/api/neixinxi/seed/open")
+def neixinxi_seed_open():
+    """开一个 SeedRealtime 会话。请求体可选 `mock`（true=强制 mock，缺省按环境：缺凭据自动 mock）。"""
+    body = request.get_json(silent=True) or {}
+    force_mock = None
+    if "mock" in body:
+        force_mock = bool(body.get("mock"))
+    session_id = "neixinxi-seed-" + time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+    seed = NeixinxiSeedSession(session_id, force_mock=force_mock)
+    while len(SEED_SESSIONS) > 4:
+        old = SEED_SESSIONS.pop(next(iter(SEED_SESSIONS)))
+        old.close()
+    SEED_SESSIONS[session_id] = seed
+    st = seed_realtime_status()
+    return jsonify({"session_id": session_id, "mode": seed.client.mode,
+                    "model": seed.client.model, "model_name": MODEL_NAME,
+                    "voice": seed.client.voice,
+                    "sample_rate": MIC_SAMPLE_RATE, "frame_ms": MIC_FRAME_MS,
+                    "output_format": OUTPUT_FORMAT, "output_rate": DEFAULT_OUTPUT_RATE,
+                    "ready": st.get("ready"), "missing": st.get("missing"),
+                    "note": ("SeedRealtime 旁支：单麦 + 摄像头直入，模型自听自看自答；"
+                             "读心旁白 / KEV 分数 / 固定座位在本模式不提供；"
+                             "不接旧 Agent / 真实工具 / 记忆 / 任务")}), 200
+
+
+@app.route("/api/neixinxi/seed", websocket=True)
+def neixinxi_seed():
+    """SeedRealtime 旁支中继：`?session_id=…`，推 16k/20ms PCM（二进制）+ 摄像头帧（JSON），
+    收 `seed_event`（connected / transcript / reply / audio_delta / tool_call / done / error）。"""
+    qs = request.args
+    session_id = (qs.get("session_id") or "").strip()
+    seed = None
+    closed_error = None
+    if not session_id:
+        closed_error = "session_id required"
+    else:
+        try:
+            seed = _join_neixinxi_seed(session_id)
+        except ValueError as error:
+            closed_error = str(error)
+    if closed_error is not None:
+        ws = WsServer.accept(request.environ)
+        try:
+            ws.send(json.dumps({"kind": "error", "data": {"stage": "join", "error": closed_error}},
+                               ensure_ascii=False))
+        finally:
+            try:
+                ws.close()
+            except Exception:
+                pass
+        return ""
+    ws = WsServer.accept(request.environ)
+    conn = seed.replace_conn(ws)
+    conn.send("ready", {"session_id": session_id, "mode": seed.client.mode,
+                        "model": seed.client.model, "model_name": MODEL_NAME,
+                        "voice": seed.client.voice,
+                        "sample_rate": MIC_SAMPLE_RATE, "frame_ms": MIC_FRAME_MS,
+                        "output_format": OUTPUT_FORMAT, "output_rate": DEFAULT_OUTPUT_RATE,
+                        "help": "SeedRealtime 旁支：单声道 16k/20ms PCM + 摄像头帧直入模型"})
+    try:
+        while True:
+            message = ws.receive(timeout=0.5)
+            if message is None:
+                continue
+            if isinstance(message, (bytes, bytearray)):
+                seed.on_binary(bytes(message))
+                continue
+            try:
+                command = json.loads(message)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(command, dict):
+                continue
+            seed.on_command(command)
+            if command.get("cmd") == "stop":
+                break
+    except Exception as error:
+        conn.send("error", {"stage": "socket", "error_type": type(error).__name__,
+                            "error": str(error)})
+    finally:
+        seed.release_conn(conn)
+    return ""
 
 
 if __name__ == "__main__":

@@ -66,7 +66,17 @@
         backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);white-space:nowrap}
   button.pill{cursor:pointer}
   button.pill:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.3)}
+  select.pill{cursor:pointer;appearance:none;-webkit-appearance:none;padding:8px 14px}
+  select.pill:focus{outline:none;border-color:rgba(255,255,255,.45)}
   body.drawer-open #drawerBtn{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.32)}
+  /* SeedRealtime 旁支：单麦不固定座位 —— 隐藏副驾字幕位，主驾字幕位当「拾音」；禁用原方案二席专用控件 */
+  body.scheme-seed .sub.p{display:none}
+  body.scheme-seed .judge-seat, body.scheme-seed .judge-hint,
+  body.scheme-seed .mem-pill, body.scheme-seed .memrow,
+  body.scheme-seed .micmode, body.scheme-seed .thr.d, body.scheme-seed .thr.p{opacity:.35;pointer-events:none}
+  .seed-status{display:none;margin:0 0 12px;padding:10px 12px;border:1px solid rgba(159,216,255,.4);
+               border-radius:12px;font-size:11.5px;line-height:1.6;color:#d7ecff;background:rgba(255,255,255,.05)}
+  body.scheme-seed .seed-status{display:block}
 
   /* ---------- 中间的球：听的时候偏冷，车开口时偏暖 ---------- */
   .orb-stage{position:absolute;left:50%;top:43%;width:320px;height:320px;z-index:20;
@@ -118,6 +128,7 @@
   #notice.info b{color:var(--teal-soft)}
   #hint{position:absolute;left:50%;bottom:calc(34px + 96px);z-index:44;transform:translateX(-50%);
         font-size:12px;letter-spacing:.06em;color:rgba(255,255,255,.42);transition:opacity .6s;text-align:center}
+
   /* ---------- 主动召回卡：左侧示意 + 类型名 + 关键信息 + 一个主按钮（圆球下方，与已确认效果稿同套结构） ---------- */
   #recallCard{position:absolute;left:50%;bottom:168px;z-index:55;transform:translateX(-50%) translateY(10px);
            display:none;width:min(520px,92vw);min-height:168px;overflow:hidden;border-radius:22px;
@@ -159,7 +170,6 @@
   #recallCard .v-seat{background:radial-gradient(circle at 50% 44%, rgba(47,214,196,.22), rgba(47,214,196,0) 50%),linear-gradient(160deg,#16201e 0%,#0e1414 100%)}
   #recallCard .v-air{background:radial-gradient(circle at 48% 46%, rgba(111,240,226,.22), rgba(111,240,226,0) 52%),linear-gradient(160deg,#152026 0%,#0e1418 100%)}
   #recallCard .v-note{background:radial-gradient(circle at 50% 42%, rgba(240,169,59,.28), rgba(240,169,59,0) 50%),linear-gradient(160deg,#201816 0%,#140f0e 100%)}
-
 
   /* ---------- 详情（默认关上）：判断 / 设备 / 音量 / 记忆 / 原始事件都在这里 ---------- */
   #drawer{position:absolute;right:0;top:0;bottom:0;width:min(440px,92vw);z-index:80;
@@ -382,6 +392,10 @@
     <div class="brand"><h1>内心戏</h1><span>车内对话</span></div>
     <div class="top-right">
       <span class="live-chip" id="liveChip"><span class="live-dot"></span><span id="liveChipText">未开始</span></span>
+      <select class="pill" id="schemeMode" title="方案开关：原方案 / SeedRealtime（默认原方案；切换会先停当前一路）" aria-label="方案开关">
+        <option value="original" selected>原方案</option>
+        <option value="seed">SeedRealtime</option>
+      </select>
       <span class="pill" id="modePill">未连服务</span>
       <button class="pill" id="logBtn" type="button" aria-expanded="false" aria-controls="logWindow">运行日志</button>
       <button class="pill" id="drawerBtn">详情</button>
@@ -407,6 +421,7 @@
 
   <div id="notice"><b id="notice-title"></b><span id="notice-body"></span></div>
   <div id="hint">主画面只有：车里看到什么 · 车有没有在说 · 人在说什么 · 读心此刻怎么看。设备、门限和判断都在「详情」里。</div>
+
   <div id="recallCard" role="status">
     <div class="visual" id="recallVisual"></div>
     <div class="body">
@@ -419,9 +434,16 @@
     </div>
   </div>
 
-
   <aside id="drawer">
     <button class="close" id="drawerClose" title="收起">×</button>
+
+    <section class="seed-status" id="seedStatus">
+      <h3>SeedRealtime 旁支 · 本模式边界</h3>
+      <div class="row lang"><span>接法</span><span>单声道音频 + 摄像头帧直入模型，模型自己听、看、判断接话并出声；不绕回三段式。</span></div>
+      <div class="row lang"><span>不提供</span><span>读心旁白、KEV 分数、固定座位（多人由模型区分，不由页面定座位）。</span></div>
+      <div class="row lang"><span>不接</span><span>旧 Agent、真实工具、记忆、任务；工具只用无副作用的模拟工具跑通调用→回传→解释。</span></div>
+      <div class="row"><span>模式 / 会话</span><span id="seedMeta">未连服务</span></div>
+    </section>
 
     <section>
       <h3>这一拍的判断</h3>
@@ -619,18 +641,24 @@
     sceneSummary: '', ghosts: [], lastScene: '',
     // 用户页：中间的球、车说过的话（详情里回溯用）、车此刻是否在说
     island: null, orbState: '', carSpeaking: false, carLog: [],
-    camera: {stream: null, on: false, timer: null, last: null, count: 0,
+    camera: {stream: null, on: false, request: 0, timer: null, last: null, count: 0,
              lastSentAt: 0, lastNewAt: 0, lastSent: ''},
     // 本页「运行日志」窗口：只读同场落盘事件，不 reset、不换场、不碰采集。
     logWin: {open: false, sessionId: null, live: false, timer: null,
              data: null, renderKey: '', loading: false, lastError: ''},
-    // 文字验证通道（不靠真麦）：一条 WS 一席，发送即收住；会话与真麦那条分开，互不抢 conn。
-    text: {sessionId: null, ws: {D: null, P: null}, sending: {D: false, P: false}},
+    // 本页本场的文字通道；开麦席复用本场 HTTP 文字入口，不另开 WS 抢占同席识别连接。
+    text: {sessionId: null, opening: null, ws: {D: null, P: null}, sending: {D: false, P: false}},
     // 记忆：最近一次「收住写入」、写前快判断「这一次没写」与「查回来」的回执
     // （页上显示的必须是查回来的内容，不是把旁白再贴一次）
     memory: {write: null, skip: null, recall: null, store: null},
     errors: [],
     devices: [],
+    // 方案开关：original = 原方案（ASR→中枢→Agent），seed = SeedRealtime（单麦+摄像头直入）。
+    scheme: 'original',
+    // SeedRealtime 旁支状态（与原方案互斥：同一时刻只开一路实时交互）。
+    seed: {sessionId: null, ws: null, phase: 'idle', running: false, gen: 0,
+           mic: null, playing: [], muted: false, audioCtx: null, mockLabel: '', seedMock: false,
+           respState: 'listening', nextStart: 0, outputRate: 24000},
   };
 
   const SEAT_NAME = {D: '主驾', P: '副驾'};
@@ -645,12 +673,16 @@
   function rememberedLive() {
     try { return sessionStorage.getItem(LIVE_KEY) || ''; } catch (error) { return ''; }
   }
+  function originalSessionId() {
+    return state.scheme === 'original' ? (state.sessionId || state.text.sessionId || '') : '';
+  }
   function closeTextSockets() {
     SEATS.forEach(seat => {
       const socket = state.text.ws[seat];
       state.text.ws[seat] = null;
       if (socket) { try { socket.close(); } catch (error) { /* 已经关了 */ } }
     });
+  }
   function resetSessionDisplay() {
     if (carHideTimer) { clearTimeout(carHideTimer); carHideTimer = null; }
     paintCarSpeech({text: ''});
@@ -668,7 +700,6 @@
       state.speaking[seat] = false; state.quiet[seat] = true; state.level[seat] = -90;
       paintSeat(seat); paintLevel(seat);
     });
-  }
   }
   function paintTextLive() {
     const hint = $('textLiveHint');
@@ -696,7 +727,7 @@
       .map(x => String(x).padStart(2, '0')).join(':');
   }
   function lwCurrentSessionId() {
-    return state.sessionId || state.text.sessionId || state.logWin.sessionId || rememberedLive() || '';
+    return state.sessionId || state.text.sessionId || state.logWin.sessionId || '';
   }
   function lwMicSeats() {
     if (state.phase !== 'listening') return [];
@@ -726,19 +757,23 @@
     const el = $('lwLiveEnd');
     if (!el) return;
     const {live} = lwSessionState();
-    const micOn = live && lwMicSeats().length > 0;
+    const seedOn = state.scheme === 'seed' && state.seed.running;
+    const micOn = live && (seedOn || lwMicSeats().length > 0);
     el.classList.toggle('off', !(live && micOn));
     const span = el.querySelector('span');
-    if (span) span.textContent = live ? (micOn ? '正在听…' : '本场进行中 · 麦不在听') : '本场已结束';
+    if (span) span.textContent = live ? (micOn ? (seedOn ? 'Seed 正在听…' : '正在听…') : '本场进行中 · 麦不在听') : '本场已结束';
   }
   function lwPaintStatus() {
     const {sid, live} = lwSessionState();
     const micSeats = live ? lwMicSeats() : [];
-    const micOn = micSeats.length > 0;
+    const seedOn = state.scheme === 'seed' && state.seed.running;
+    const micOn = seedOn || micSeats.length > 0;
     const frame = lwFrameStatus();
-    const micText = micOn
-      ? ('麦在听' + (micSeats.length === SEATS.length ? ' · 双席' : ' · ' + micSeats.map(s => SEAT_NAME[s]).join('、')))
-      : '麦不在听';
+    const micText = seedOn
+      ? (state.seed.respState === 'speaking' ? 'Seed 在答 · 播报中' : 'Seed 在听 · 单麦')
+      : (micOn
+        ? ('麦在听' + (micSeats.length === SEATS.length ? ' · 双席' : ' · ' + micSeats.map(s => SEAT_NAME[s]).join('、')))
+        : '麦不在听');
     const sessionText = !sid ? '未开始' : (live ? '本场进行中' : '本场已结束');
 
     const chip = $('liveChip');
@@ -800,6 +835,20 @@
       '<div class="lw-who">' + lwEsc(item.who || '') + '</div></div>' +
       right + '</div>';
   }
+  function seedLogText(name, d) {
+    d = d || {};
+    switch (name) {
+      case 'connected': return '已连通 SeedRealtime（' + (d.mode || '') + ' · ' + (d.model || '') + '）';
+      case 'transcript': return '字幕：' + (d.text || '');
+      case 'reply': return '回复：' + (d.text || '');
+      case 'audio_delta': return '回复音频 ' + (d.bytes || 0) + ' 字节' + (d.mock ? '（mock 占位）' : '');
+      case 'resp_state': return '播放状态：' + (d.state === 'speaking' ? 'SPEAKING（播报中）' : 'LISTENING') + (d.canceled ? ' · 被打断已清缓冲' : '');
+      case 'tool_call': return '模拟工具调用：' + (d.name || '（未命名）');
+      case 'video': return '收到画面帧';
+      case 'error': return '错误：' + (d.error || d.error_type || '');
+      default: return 'SeedRealtime 事件 · ' + name;
+    }
+  }
   function lwBuildItems(events) {
     const runHasAgent = {};
     const gateSeen = {};
@@ -838,8 +887,17 @@
         const revision = Number(p.revision || 0);
         items.push({side: 'right', kind: 'mind', at: e.at, seq: e.seq,
           who: '读心', tone: 'purple', title: revision > 1 ? '读心更新' : '读心',
-          text: summary, badge: '有输出', badgeCls: 'purple',
+          text: '读心：' + summary, badge: '有输出', badgeCls: 'purple',
           note: p.engine || p.source || ''});
+        return;
+      }
+      if (e.kind === 'seed') {
+        const d = p.data || {};
+        const name = p.name || 'seed';
+        items.push({side: 'left', kind: 'seed', at: e.at, seq: e.seq,
+          who: 'Seed', tone: 'core', title: 'SeedRealtime',
+          text: seedLogText(name, d),
+          badge: name === 'error' ? '错误' : '', badgeCls: name === 'error' ? 'muted' : 'blue', note: ''});
         return;
       }
       if (e.kind !== 'main') return;
@@ -860,7 +918,7 @@
         const text = String(d.spoken || (d.kind === 'ask_user' ? (d.arguments || {}).question : '') || '').trim();
         items.push({side: 'left', kind: 'agent', at: e.at, seq: e.seq, seat: p.seat,
           who: '车', tone: 'core', title: d.kind === 'ask_user' ? '车回问' : '车回话',
-          text: text || '主链这一趟没有给出对人说的话。',
+          text: text ? 'MVA：' + text : '主链这一趟没有给出对人说的话。',
           badge: text ? '已上屏' : '未说话', badgeCls: text ? '' : 'muted', note: ''});
         return;
       }
@@ -916,22 +974,15 @@
     if (body && stick) body.scrollTop = body.scrollHeight;
   }
   async function lwResolveSession() {
-    let sid = state.sessionId || state.text.sessionId || state.logWin.sessionId || rememberedLive() || '';
-    if (sid) return sid;
-    try {
-      const sessions = await fetchLiveSessions();
-      const remembered = rememberedLive();
-      const found = sessions.find(item => item.session_id === remembered) || sessions[0];
-      sid = (found && found.session_id) || '';
-    } catch (error) { sid = ''; }
-    if (sid) state.logWin.sessionId = sid;
-    return sid;
+    return lwCurrentSessionId();
   }
   async function lwRefresh(force) {
     if (!state.logWin.open || state.logWin.loading) { lwPaintStatus(); return; }
     state.logWin.loading = true;
+    const turn = state.turn;
     try {
       const sid = await lwResolveSession();
+      if (state.turn !== turn) return;
       if (!sid) {
         state.logWin.data = null;
         state.logWin.live = false;
@@ -943,6 +994,7 @@
       state.logWin.sessionId = sid;
       const response = await fetch('/api/neixinxi/log/' + encodeURIComponent(sid), {cache: 'no-store'});
       const body = await response.json().catch(() => ({}));
+      if (state.turn !== turn || sid !== lwCurrentSessionId()) return;
       if (!response.ok) throw new Error(body.error || ('HTTP ' + response.status));
       state.logWin.data = body;
       state.logWin.live = !!body.live;
@@ -956,6 +1008,7 @@
       lwPaintStatus();
       paintTextLive();
     } catch (error) {
+      if (state.turn !== turn) return;
       state.logWin.lastError = error.message || String(error);
       if (force) lwRender(null);
       lwPaintStatus();
@@ -991,33 +1044,23 @@
     if (state.logWin.open) lwClose(); else lwOpen();
   }
 
-  async function fetchLiveSessions() {
-    const response = await fetch('/api/neixinxi/live', {cache: 'no-store'});
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || ('HTTP ' + response.status));
-    return body.sessions || [];
-  }
-  async function pickLiveSessionId() {
-    const live = await fetchLiveSessions();
-    const remembered = rememberedLive();
-    if (remembered && live.some(item => item.session_id === remembered)) return remembered;
-    return (live[0] && live[0].session_id) || '';
-  }
   async function endLiveSession(sessionId) {
     if (!sessionId) return;
+    // 先拆本地连接；reset 慢或失败也不许把输入继续送到旧场。
+    if (state.text.sessionId === sessionId) {
+      closeTextSockets();
+      state.text.sessionId = null;
+      state.text.opening = null;
+    }
+    if (state.sessionId === sessionId) state.sessionId = null;
+    if (rememberedLive() === sessionId) rememberLive('');
+    paintTextLive();
     try {
       await fetch('/api/neixinxi/reset', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({session_id: sessionId}),
       });
-    } catch (error) { /* 停场失败仍清本地状态 */ }
-    if (state.text.sessionId === sessionId) {
-      closeTextSockets();
-      state.text.sessionId = null;
-    }
-    if (state.sessionId === sessionId) state.sessionId = null;
-    if (rememberedLive() === sessionId) rememberLive('');
-    paintTextLive();
+    } catch (error) { /* 本地已停；不恢复旧会话，也不清除之后新开的场 */ }
   }
   // 写前快判断 / 读心等待没通过时的原因（后端给英文键，页上翻成人话；模型给的中文原因照原样显示）
   const REASON_CN = {
@@ -1210,6 +1253,7 @@
     }
     $('d-mem-recall').style.whiteSpace = 'pre-line';
   }
+
   // ---------- 主动召回卡：左侧示意 + 类型名 + 关键信息 + 一个主按钮（圆球下方，与已确认效果稿同套结构） ----------
   const RECALL_VISUALS = {
     poi: '<svg viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg"><g fill="none" stroke="rgba(180,210,210,.28)" stroke-width="1.2"><path d="M8 42 H160 M8 86 H160 M8 128 H160"/><path d="M36 10 V158 M84 10 V158 M128 10 V158"/><path d="M8 42 C40 36, 70 58, 110 50 S150 70, 160 66" stroke="rgba(111,240,226,.35)" stroke-width="2"/><path d="M36 10 C40 80, 48 110, 36 158" stroke="rgba(255,255,255,.16)" stroke-width="2"/></g><circle cx="104" cy="78" r="16" fill="rgba(240,169,59,.22)" stroke="rgba(240,169,59,.7)" stroke-width="1.5"/><path d="M104 54c-9.4 0-17 7.4-17 16.6 0 12.4 17 31.4 17 31.4s17-19 17-31.4C121 61.4 113.4 54 104 54z" fill="#f0a93b"/><circle cx="104" cy="70.5" r="5.2" fill="#1a1208"/></svg>',
@@ -1285,7 +1329,6 @@
     recallHideTimer = setTimeout(hideRecallCard, 12000);
   }
 
-
   const rand = (a, b) => a + Math.random() * (b - a);
   function placeLine(el, metrics) {
     el.style.fontSize = metrics.font + 'px';
@@ -1314,7 +1357,7 @@
     const layer = $('mindLayer');
     const el = document.createElement('div');
     el.className = 'dm';
-    el.textContent = body;
+    el.textContent = '读心：' + body;
     const width = layer.clientWidth, height = window.innerHeight;
     el.style.fontSize = Math.max(18, Math.min(30, Math.round(width / 60))) + 'px';
     el.style.top = Math.round(height * DM_LANES[dmLane++ % DM_LANES.length]) + 'px';
@@ -1337,7 +1380,7 @@
     }, 900);
     setTimeout(() => el.remove(), 16000);
     state.lastScene = body;
-    $('d-scene').textContent = body;
+    $('d-scene').textContent = '读心：' + body;
     const hint = $('hint');
     if (hint) hint.style.opacity = '0';
   }
@@ -1349,7 +1392,7 @@
     const box = $('carSpeech'), line = $('carText');
     const text = String((data && data.text) || '').trim();
     if (!text) { box.classList.remove('show'); setCarSpeaking(false); return; }
-    line.textContent = text;
+    line.textContent = data.slot === 'formal' ? 'MVA：' + text : text;
     box.classList.add('show');
     setCarSpeaking(true);
     if (carHideTimer) clearTimeout(carHideTimer);
@@ -1508,6 +1551,7 @@
   }
   async function loadHub() {
     const sid = state.sessionId || state.text.sessionId;
+    const turn = state.turn;
     if (!sid) {
       paintHubSeat('D', null); paintHubSeat('P', null); paintHubSource(null);
       return;
@@ -1515,6 +1559,7 @@
     try {
       const res = await fetch('/api/neixinxi/hub?session_id=' + encodeURIComponent(sid));
       const body = await res.json();
+      if (state.turn !== turn || sid !== (state.sessionId || state.text.sessionId)) return;
       const hub = (body && body.hub) || {};
       const eotMode = (body && body.eot_mode) || null;
       if (hub.D) hub.D.eot_mode = eotMode;
@@ -1749,6 +1794,7 @@
       throw new Error('席 ' + seat + '（' + SEAT_NAME[seat] + '）没打开所选那支麦「'
         + chosenName + '」：' + describeError(error));
     }
+    if (state.turn !== turn) { stopMicStream(stream); return false; }
     const track = stream.getAudioTracks()[0];
     const settings = (track && track.getSettings) ? track.getSettings() : {};
     const granted = MicRoute.grant(selected, settings);
@@ -1765,14 +1811,14 @@
                  routeState: '', routeKnown: granted.known, routeMatch: granted.match};
     state.mic[seat] = mic;
     const running = await primed.resumed;
-    if (state.turn !== turn) {
+    if (state.turn !== turn || state.mic[seat] !== mic) {
       stopMicStream(stream);
-      state.mic[seat] = null;
+      if (state.mic[seat] === mic) state.mic[seat] = null;
       return false;
     }
     if (!running || context.state !== 'running') {
       stopMicStream(stream);
-      state.mic[seat] = null;
+      if (state.mic[seat] === mic) state.mic[seat] = null;
       throw new Error('声音通路没起来（AudioContext=' + context.state + '）');
     }
     const source = context.createMediaStreamSource(stream);
@@ -1830,6 +1876,10 @@
       const socket = new WebSocket(location.origin.replace(/^http/, 'ws')
         + '/api/neixinxi/asr?session_id=' + encodeURIComponent(sessionId) + '&seat=' + seat);
       mic.socket = socket;
+      socket.nxSessionId = sessionId;
+      socket.nxTurn = turn;
+      const current = () => state.turn === turn && state.sessionId === sessionId
+        && state.mic[seat] === mic && mic.socket === socket;
       mic.socketReady = false;
       socket.binaryType = 'arraybuffer';
       let settled = false;
@@ -1842,9 +1892,12 @@
       const finish = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(); } };
       const timer = setTimeout(() => fail('席 ' + seat + '（' + SEAT_NAME[seat] + '）'
         + '识别通道 ' + Math.round(CONNECT_TIMEOUT_MS / 1000) + ' 秒没接上'), CONNECT_TIMEOUT_MS);
-      socket.onopen = () => { mic.socketReady = true; sendRouteClaim(seat); paintMicName(seat); };
+      socket.onopen = () => {
+        if (!current()) { fail('旧识别连接已结束'); return; }
+        mic.socketReady = true; sendRouteClaim(seat); paintMicName(seat);
+      };
       socket.onmessage = message => {
-        if (state.turn !== turn) return;
+        if (!current()) return;
         let packet;
         try { packet = JSON.parse(message.data); } catch (error) { return; }
         const data = packet.data || {};
@@ -1873,13 +1926,14 @@
         handlePacket(seat, packet);
       };
       socket.onerror = () => {
+        if (!current()) { fail('旧识别连接已结束'); return; }
         // 自己主动停的那一席（换话筒开关 / 点停止）：关连接不算出错，不要把错误写到脸上
         if (mic.stopping || state.phase !== 'listening') { try { finish(); } catch (error) { /* 已经结束了 */ } return; }
         if (!settled) fail('席 ' + seat + '（' + SEAT_NAME[seat] + '）识别连接出错');
         else addError('席 ' + seat + ' 的识别连接出错');
       };
       socket.onclose = () => {
-        if (state.turn !== turn) return;
+        if (!current()) { fail('旧识别连接已结束'); return; }
         mic.socketReady = false; mic.asrReady = false;
         paintMicName(seat);
         if (!settled) { fail('席 ' + seat + '（' + SEAT_NAME[seat] + '）识别连接被关掉'); return; }
@@ -1891,6 +1945,8 @@
 
   // 浏览器这条 WS 自己断了（不是识别引擎断）：同一会话内接回去，不打断这一轮收听。
   function reconnectSeatSocket(seat, turn) {
+    const mic = state.mic[seat];
+    if (state.turn !== turn || state.phase !== 'listening' || !mic || mic.stopping) return;
     const tries = state.wsRetry[seat] || 0;
     if (tries >= 3) {
       showError('识别连接断了，接不回来',
@@ -1902,12 +1958,14 @@
       '席 ' + seat + '（' + SEAT_NAME[seat] + '）的连接断了（第 ' + (tries + 1) + ' 次重连），音频先攒着');
     addError('席 ' + seat + ' 识别连接断了，正在重新接上（第 ' + (tries + 1) + ' 次）');
     setTimeout(() => {
-      if (state.turn !== turn || state.phase !== 'listening' || !state.mic[seat]) return;
-      connectSeat(seat, state.sessionId, turn, true)
-        .catch(error => {
-          addError('席 ' + seat + ' 重连接不上：' + error.message);
-          if (state.phase === 'listening') reconnectSeatSocket(seat, turn);
-        });
+      if (state.turn !== turn || state.phase !== 'listening' || state.mic[seat] !== mic) return;
+      const connecting = connectSeat(seat, state.sessionId, turn, true);
+      const socket = mic.socket;
+      connecting.catch(error => {
+        if (state.turn !== turn || state.mic[seat] !== mic || mic.socket !== socket) return;
+        addError('席 ' + seat + ' 重连接不上：' + error.message);
+        if (state.phase === 'listening') reconnectSeatSocket(seat, turn);
+      });
     }, 400 * (tries + 1));
   }
 
@@ -1919,9 +1977,7 @@
       mic.socket.send(JSON.stringify({cmd: 'stop'}));
     }
     if (mic.socket) {
-      // 留一小段时间让本席最后一句回来，再关连接
-      const socket = mic.socket;
-      setTimeout(() => { try { socket.close(); } catch (error) { /* 已经关了 */ } }, 700);
+      try { mic.socket.close(); } catch (error) { /* 已经关了 */ }
     }
     if (mic.node) { mic.node.onaudioprocess = null; mic.node.disconnect(); }
     if (mic.stream) mic.stream.getTracks().forEach(track => track.stop());
@@ -1932,6 +1988,22 @@
 
   function paintStartButton() {
     const button = $('startBtn');
+    if (state.scheme === 'seed') {
+      if (state.seed.phase === 'connecting') {
+        button.disabled = true;
+        button.textContent = '… 正在接入 SeedRealtime';
+        button.classList.remove('rec');
+      } else if (state.seed.phase === 'listening') {
+        button.disabled = false;
+        button.textContent = '■ 停止（Seed）';
+        button.classList.add('rec');
+      } else {
+        button.disabled = false;
+        button.textContent = '▶ 开始 SeedRealtime';
+        button.classList.remove('rec');
+      }
+      return;
+    }
     if (state.phase === 'connecting') {
       button.disabled = true;
       button.textContent = '… 正在接入（等两路识别）';
@@ -1951,11 +2023,8 @@
 
   // 接入失败 / 没开成两支：不留「假装在听」，把哪一席哪一步写进错误区 + 主画面，按钮回到可重试
   function abort(message, title) {
-    state.turn += 1;
-    SEATS.forEach(stopSeat);
-    closePrimedAudio();
-    state.phase = 'idle'; state.running = false; state.failed = true;
-    state.routeFailed = false; state.routeConfirmed = false;
+    stop();
+    state.failed = true;
     paintStartButton();
     showError(title || '没接上，不会出字', message);
     $('hint').style.opacity = '';
@@ -2002,15 +2071,21 @@
 
   async function start() {
     if (state.phase === 'connecting' || state.phase === 'listening') return;
+    const previous = originalSessionId();
     const turn = ++state.turn;
+    closeTextSockets();
+    state.sessionId = null; state.text.sessionId = null; state.text.opening = null;
+    state.logWin.sessionId = null; state.logWin.data = null; state.logWin.live = false;
+    if (previous) endLiveSession(previous);
+    resetSessionDisplay();
     state.errors = []; $('d-errors').textContent = '—';
     state.failed = false;
     state.routeFailed = false; state.routeConfirmed = false;
     clearNotice();
     state.phase = 'connecting';
     paintStartButton();
-    hideRecallCard();
     $('hint').style.opacity = '0';
+    hideRecallCard();
     state.sceneSummary = ''; state.lastNarration = '';
     $('d-prior').textContent = '—'; $('d-scene').textContent = '—'; $('d-scene-src').textContent = '—';
     SEATS.forEach(seat => {
@@ -2033,14 +2108,18 @@
     //    绝不按系统默认开（那正是两路落到同一支的 bug）。
     let selected;
     try { selected = await ensureSeatRoute(seatsOn); }
-    catch (error) { return abort(error.message, seatsOn.length > 1 ? '没开成两支' : '没开成这一支'); }
+    catch (error) {
+      if (state.turn === turn) abort(error.message, seatsOn.length > 1 ? '没开成两支' : '没开成这一支');
+      return;
+    }
     if (state.turn !== turn) return;
     for (const seat of seatsOn) {
       try {
         const opened = await openSeatAudio(seat, turn, primed[seat], selected[seat]);
         if (!opened || state.turn !== turn) return;
       } catch (error) {
-        return abort('席 ' + seat + '（' + SEAT_NAME[seat] + '）开麦失败：' + describeError(error));
+        if (state.turn === turn) abort('席 ' + seat + '（' + SEAT_NAME[seat] + '）开麦失败：' + describeError(error));
+        return;
       }
     }
     if (state.turn !== turn) return;
@@ -2054,10 +2133,12 @@
       info = await response.json();
       if (!response.ok) throw new Error(info.error || ('HTTP ' + response.status));
     } catch (error) {
-      return abort('建会话失败：' + describeError(error));
+      if (state.turn === turn) abort('建会话失败：' + describeError(error));
+      return;
     }
-    if (state.turn !== turn) return;
+    if (state.turn !== turn) { endLiveSession(info.session_id); return; }
     state.sessionId = info.session_id;
+    state.text.sessionId = info.session_id;
     rememberLive(info.session_id);
     state.model = info.model;
     state.engine = info.mind_engine;
@@ -2075,7 +2156,17 @@
     // 4) 识别通道：只给开着的席连（关着的那一席不连、不识别；要用就用文字通道）
     for (const seat of seatsOn) {
       try { await connectSeat(seat, info.session_id, turn); }
-      catch (error) { return abort(error.message); }
+      catch (error) {
+        if (state.turn === turn) abort(error.message);
+        return;
+      }
+    }
+    if (state.turn !== turn) return;
+    // 关着麦的一席仍可使用同场文字；不为开麦席再建连接抢占识别。
+    try { await connectTextSeats(info.session_id); }
+    catch (error) {
+      if (state.turn === turn) abort(error.message);
+      return;
     }
     if (state.turn !== turn) return;
     // 5) 到这里才算「在听」
@@ -2090,19 +2181,332 @@
   }
 
   function stop() {
-    const sessionId = state.sessionId;
+    const sessionId = originalSessionId();
     state.turn += 1;
+    state.sessionId = null; state.text.sessionId = null; state.text.opening = null;
+    closeTextSockets();
     SEATS.forEach(stopSeat);
     closePrimedAudio();
+    cameraOff();
+    rememberLive('');
     state.phase = 'idle'; state.running = false; state.failed = false;
     state.routeFailed = false; state.routeConfirmed = false;
     state.wsRetry = {D: 0, P: 0};
+    state.logWin.live = false;
+    if (sessionId) state.logWin.sessionId = sessionId;
+    resetSessionDisplay();
     clearNotice();
-    paintStartButton();
+    paintTextLive(); paintStartButton();
     if (sessionId) endLiveSession(sessionId);
     lwPaintStatus();
     if (state.logWin.open) lwRefresh(false);
   }
+
+  // ---------- 方案开关：原方案 / SeedRealtime（默认原方案，同一时刻只开一路） ----------
+  // 切换纪律：先停旧输入（原=双路麦/识别；Seed=单麦 + Seed 播放），清缓冲、代际 +1 隔离迟到事件，
+  // 再按设备当前开关状态准备新会话；**不偷开已关闭的麦/相机、不删历史、不撤销原后台在办任务**，
+  // 不自动把旧对话上下文带入新会话。失败只提示，只能手动切回，不自动伪装成旧链路。
+  function seedClearPlayback() {
+    // 停已排/在播的回复音频 + 清播放队列 + 复位排程时间；用于打断（response.canceled）或停止。
+    (state.seed.playing || []).forEach(src => { try { src.stop(); } catch (error) { /* 已停 */ } });
+    state.seed.playing = [];
+    state.seed.nextStart = 0;
+  }
+  function seedResetBuffers() {
+    state.seed.gen += 1;
+    seedClearPlayback();
+    if (state.seed.audioCtx) { try { state.seed.audioCtx.close(); } catch (error) { /* 已关 */ } state.seed.audioCtx = null; }
+    const ws = state.seed.ws;
+    state.seed.ws = null;
+    if (ws) { try { ws.onmessage = ws.onclose = ws.onerror = null; ws.close(); } catch (error) { /* 已关 */ } }
+    seedStopMic();
+    state.seed.phase = 'idle'; state.seed.running = false; state.seed.muted = false;
+    state.seed.respState = 'listening';
+  }
+  function seedStopMic() {
+    const mic = state.seed.mic;
+    if (!mic) return;
+    if (mic.node) { mic.node.onaudioprocess = null; mic.node.disconnect(); }
+    if (mic.stream) mic.stream.getTracks().forEach(track => { try { track.stop(); } catch (error) { /* 已停 */ } });
+    if (mic.context) { try { mic.context.close(); } catch (error) { /* 已关 */ } }
+    state.seed.mic = null;
+  }
+  function seedStop() {
+    const sid = state.seed.sessionId || state.sessionId;
+    seedResetBuffers();
+    state.seed.sessionId = null;
+    if (state.sessionId) state.sessionId = null;
+    clearNotice();
+    paintStartButton();
+    if (sid) endLiveSession(sid);          // 只结束这一路 Seed 会话；不动原方案会话/任务
+    lwPaintStatus();
+    if (state.logWin.open) lwRefresh(false);
+    paintSchemeChrome();
+  }
+  function seedAbort(message) {
+    seedResetBuffers();
+    state.seed.sessionId = null;
+    if (state.sessionId) state.sessionId = null;
+    paintStartButton();
+    showError('SeedRealtime 没接上', message);
+    $('hint').style.opacity = '';
+  }
+  function seedFlush(samples) {
+    const mic = state.seed.mic;
+    if (!mic || !samples || !samples.length) return;
+    const pending = mic.pending;
+    const merged = pending && pending.length
+      ? (() => { const all = new Int16Array(pending.length + samples.length);
+                 all.set(pending, 0); all.set(samples, pending.length); return all; })()
+      : samples;
+    let offset = 0;
+    while (merged.length - offset >= FRAME_SAMPLES) {
+      const ws = state.seed.ws;
+      if (!(ws && ws.readyState === WebSocket.OPEN)) break;
+      ws.send(merged.slice(offset, offset + FRAME_SAMPLES).buffer);
+      mic.frames += 1;
+      offset += FRAME_SAMPLES;
+    }
+    mic.pending = offset < merged.length ? merged.slice(offset) : null;
+  }
+  async function seedOpenMic(gen, primed) {
+    const selected = seatSelection('D');   // 单麦：沿用「主驾」那支（座位/麦路若有产品歧义，另拍；这里取明确可用的单麦支）
+    const label = selected.label || '所选设备';
+    if (!selected.deviceId) throw new Error('主驾麦克风没有真实设备号：不按默认开麦');
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {deviceId: {exact: selected.deviceId}, channelCount: 1,
+                echoCancellation: false, noiseSuppression: false, autoGainControl: false}});
+    } catch (error) {
+      throw new Error('没打开主驾那支麦「' + label + '」：' + describeError(error));
+    }
+    const context = primed.context;
+    const running = await primed.resumed;
+    if (state.seed.gen !== gen) { stream.getTracks().forEach(t => { try { t.stop(); } catch (error) {} }); return false; }
+    if (!running || context.state !== 'running') {
+      stream.getTracks().forEach(t => { try { t.stop(); } catch (error) {} });
+      throw new Error('声音通路没起来（AudioContext=' + context.state + '）');
+    }
+    const source = context.createMediaStreamSource(stream);
+    const node = context.createScriptProcessor(2048, 1, 1);
+    node.onaudioprocess = event => {
+      if (state.seed.gen !== gen) return;
+      seedFlush(micResample(event.inputBuffer.getChannelData(0), context.sampleRate));
+    };
+    const mute = context.createGain(); mute.gain.value = 0;
+    source.connect(node); node.connect(mute); mute.connect(context.destination);
+    state.seed.mic = {context: context, source: source, node: node, stream: stream,
+                      pending: null, frames: 0, deviceId: selected.deviceId, label: label};
+    $('mic-name-D').textContent = '真在用：' + label + ' · Seed 单麦';
+    return true;
+  }
+  async function seedStart() {
+    if (state.seed.phase === 'connecting' || state.seed.phase === 'listening') return;
+    const gen = state.seed.gen + 1;   // 新代际：旧代际的迟到音频/事件一律丢弃
+    state.seed.gen = gen;
+    state.errors = []; $('d-errors').textContent = '—';
+    clearNotice();
+    state.seed.phase = 'connecting';
+    paintStartButton();
+    $('hint').style.opacity = '0';
+    // 1) 声音通路当场打开（单麦），随后才建会话、连通道（不偷开相机）
+    const primed = primeAudio();
+    try { await seedOpenMic(gen, primed); }
+    catch (error) { return seedAbort(describeError(error)); }
+    if (state.seed.gen !== gen) return;
+    // 2) 建 SeedRealtime 会话（缺凭据时服务端按环境回落 mock，页面照实标）
+    let info;
+    try {
+      const response = await fetch('/api/neixinxi/seed/open', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(state.seed.seedMock ? {mock: true} : {}),
+      });
+      info = await response.json();
+      if (!response.ok) throw new Error(info.error || ('HTTP ' + response.status));
+    } catch (error) {
+      return seedAbort('建 SeedRealtime 会话失败：' + describeError(error));
+    }
+    if (state.seed.gen !== gen) return;
+    state.seed.sessionId = info.session_id;
+    state.sessionId = info.session_id;            // 同页运行日志窗口接这一场（Seed 只记真实事件）
+    rememberLive(info.session_id);
+    state.seed.mockLabel = info.mode || '';
+    $('d-session').textContent = info.session_id;
+    $('seedMeta').textContent = info.session_id + ' · ' + (info.mode || '')
+      + (info.ready ? '' : ' · 无真链凭据');
+    paintSchemeChrome();
+    // 3) 连 SeedRealtime 中继（单麦 PCM + 摄像头帧直入）
+    try { await seedConnect(gen, info.session_id); }
+    catch (error) { return seedAbort(describeError(error)); }
+    if (state.seed.gen !== gen) return;
+    state.seed.running = true; state.seed.phase = 'listening';
+    paintStartButton();
+    lwPaintStatus();
+    if (state.logWin.open) lwRefresh(false);
+    if (!state.camera.on) {
+      setNotice('info', 'SeedRealtime 只在听（画面未开）',
+        '要模型「看」请点「画面」开相机；不偷开已关闭的相机。', 6000);
+    }
+  }
+  function seedConnect(gen, sessionId) {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(location.origin.replace(/^http/, 'ws')
+        + '/api/neixinxi/seed?session_id=' + encodeURIComponent(sessionId));
+      state.seed.ws = ws;
+      ws.binaryType = 'arraybuffer';
+      let settled = false;
+      const fail = reason => { if (settled) return; settled = true; clearTimeout(timer);
+        try { ws.close(); } catch (error) { /* 已关 */ } reject(new Error(reason)); };
+      const timer = setTimeout(() => fail('SeedRealtime 通道 8 秒没接上'), 8000);
+      ws.onopen = () => { paintSchemeChrome(); };
+      ws.onmessage = message => {
+        if (state.seed.gen !== gen) return;              // 旧代际迟到事件直接丢弃
+        let packet;
+        try { packet = JSON.parse(message.data); } catch (error) { return; }
+        const data = packet.data || {};
+        if (packet.kind === 'ready') {
+          if (!settled) { settled = true; clearTimeout(timer); resolve(); }
+          if (data.output_rate) state.seed.outputRate = data.output_rate;
+          seedHandleEvent({kind: 'connected', session_id: data.session_id, model: data.model,
+                           model_name: data.model_name, mode: data.mode, output_rate: data.output_rate});
+          return;
+        }
+        if (packet.kind === 'error' && data.stage === 'join') { fail(data.error || '通道接不上'); return; }
+        if (packet.kind === 'seed_event') { seedHandleEvent(data); return; }
+        if (packet.kind === 'error') { seedHandleEvent({kind: 'error', stage: 'socket', error: data.error || data.error_type || '未知'}); return; }
+      };
+      ws.onerror = () => { if (!settled) fail('SeedRealtime 通道出错'); };
+      ws.onclose = () => {
+        if (state.seed.gen !== gen) return;
+        const was = state.seed.ws; state.seed.ws = null;
+        if (!settled) { fail('SeedRealtime 通道被关掉'); return; }
+        if (state.seed.running && was) setNotice('warn', 'SeedRealtime 通道断开', '点「停止」再重新开始', 5000);
+      };
+    });
+  }
+  function seedHandleEvent(data) {
+    const kind = data.kind;
+    if (kind === 'connected') {
+      if (data.output_rate) state.seed.outputRate = data.output_rate;
+      $('seedMeta').textContent = (state.seed.sessionId || '') + ' · ' + (data.mode || '')
+        + ' · ' + (data.model_name || data.model || '');
+      setNotice(data.mode === 'mock' ? 'warn' : 'info',
+        'SeedRealtime ' + (data.mode === 'mock' ? '（mock，非真链）' : '已连通'),
+        '单麦 + 摄像头直入模型，字幕与回复接既有展示区', data.mode === 'mock' ? 0 : 4000);
+      return;
+    }
+    if (kind === 'transcript') {
+      const text = String(data.text || '');
+      state.text.D = data.final ? '' : text;
+      if (data.final) state.final.D = text;
+      state.speaking.D = !data.final && !!text.trim();
+      paintSeat('D');                              // 字幕接主画面「拾音」区（不固定座位）
+      return;
+    }
+    if (kind === 'reply') {
+      paintCarSpeech({slot: 'seed', source: 'SeedRealtime 回复', text: String(data.text || '')});
+      return;
+    }
+    if (kind === 'audio_delta') { seedPlayAudio(data.data, data.mock, data.rate || state.seed.outputRate); return; }
+    if (kind === 'resp_state') {
+      // 服务端驱动 LISTENING/SPEAKING：进入 SPEAKING 只标状态并复位新一答的排程；
+      // 收到 canceled 必须立刻停播清缓冲。
+      if (data.state === 'speaking') {
+        state.seed.respState = 'speaking';
+        state.seed.nextStart = 0;                 // 新一答音频从当前时刻起排，不带上一答的排程尾
+        paintSchemeChrome();
+        return;
+      }
+      state.seed.respState = 'listening';
+      if (data.canceled) seedClearPlayback();      // 打断：立即停播 + 清缓冲，避免旧音频继续外放
+      paintSchemeChrome();
+      return;
+    }
+    if (kind === 'tool_call') {
+      addError('Seed 模拟工具调用：' + (data.name || '') + '（call_id=' + (data.call_id || '') + '）');
+      const echo = (data.arguments && data.arguments.text) || data.arguments || {};
+      const output = JSON.stringify({result: 'ok（无副作用模拟）', echo: echo,
+        note: '仅验证「调用→回传→解释」通路，不执行真实动作，不接真实工具'});
+      const ws = state.seed.ws;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({cmd: 'tool_result', call_id: data.call_id, output: output}));
+      }
+      return;
+    }
+    if (kind === 'error') { showError('SeedRealtime 出错', String(data.error || data.error_type || '未知原因')); return; }
+  }
+  function seedPlayAudio(b64, mock, rate) {
+    if (mock) { setNotice('info', 'Seed 回复音频', '（模拟）无真实音频，仅走通音频通路', 4000); return; }
+    if (!b64) return;
+    rate = rate || 24000;
+    try {
+      // 输出为 pcm_s16le @24000Hz：免解码，直接把 int16 样本转成 Float32 建 AudioBuffer 播放。
+      const bin = atob(b64), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      if (bytes.length < 2) return;
+      const n = bytes.length >> 1;
+      const pcm = new Int16Array(n);
+      for (let i = 0; i < n; i++) pcm[i] = (bytes[i * 2] | (bytes[i * 2 + 1] << 8));
+      const ctx = seedAudioCtx();
+      const buffer = ctx.createBuffer(1, n, rate);
+      const ch = buffer.getChannelData(0);
+      for (let i = 0; i < n; i++) ch[i] = pcm[i] / 32768;
+      const src = ctx.createBufferSource();
+      src.buffer = buffer; src.connect(ctx.destination);
+      const now = ctx.currentTime;
+      const startAt = Math.max(state.seed.nextStart || now, now + 0.02);
+      src.start(startAt);
+      state.seed.nextStart = startAt + buffer.duration;
+      src.onended = () => { const idx = state.seed.playing.indexOf(src); if (idx >= 0) state.seed.playing.splice(idx, 1); };
+      state.seed.playing.push(src);
+    } catch (error) {
+      setNotice('warn', 'Seed 回复音频播放失败', String((error && error.message) || error), 5000);
+    }
+  }
+  function seedAudioCtx() {
+    if (!state.seed.audioCtx) state.seed.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    return state.seed.audioCtx;
+  }
+  function paintSchemeChrome() {
+    const seed = state.scheme === 'seed';
+    document.body.classList.toggle('scheme-seed', seed);
+    const whoD = document.querySelector('#sub-D .who');
+    const whoCar = document.querySelector('#carSpeech .who');
+    if (whoD) whoD.textContent = seed ? '拾音' : '主驾';
+    if (whoCar) whoCar.textContent = seed ? '助手' : '车';
+    if (seed) {
+      const layer = $('mindLayer'); if (layer) layer.replaceChildren();
+      $('d-scene').textContent = '本模式不提供读心旁白';
+      $('d-scene-src').textContent = 'SeedRealtime 由模型自听自看，不出独立读心旁白';
+      $('d-eot-D').textContent = '本模式不提供 KEV 判停分数';
+      $('d-eot-P').textContent = '本模式不提供（单麦不固定座位）';
+      $('d-score-D').innerHTML = ''; $('d-score-P').innerHTML = '';
+      $('d-lanes').textContent = '本模式无两路字幕';
+      $('d-memory').textContent = '本模式不接记忆';
+      if (state.micMode !== 'D') { state.micMode = 'D'; paintMicMode(); }
+    } else {
+      $('d-memory').textContent = state.memory.store
+        ? (state.memory.store.enabled ? '已接' : '未接') : '—';
+    }
+    paintMicName('D'); paintMicName('P');
+    paintStartButton();
+  }
+  function setScheme(next) {
+    if (next !== 'original' && next !== 'seed') return;
+    if (state.scheme === next) return;
+    // 先停旧输入 + Seed 播放，清缓冲并隔离迟到事件（只保留一路实时交互）。
+    if (state.scheme === 'original') stop();
+    else seedStop();
+    state.scheme = next;
+    // 不偷开设备：只按当前开关状态准备新方案，用户点「开始」再开新会话。
+    paintSchemeChrome();
+    setNotice('info', '已切换到 ' + (next === 'seed' ? 'SeedRealtime' : '原方案'),
+      next === 'seed'
+        ? 'SeedRealtime：单麦 + 摄像头帧直入模型。不偷开麦/相机，点「开始」开新会话。'
+        : '原方案：ASR → 中枢 → Agent。不偷开设备，点「开始双路」开新会话。', 6000);
+  }
+  $('schemeMode').addEventListener('change', event => setScheme(event.target.value));
 
   $('micMode').addEventListener('change', event => {
     const next = event.target.value;
@@ -2115,7 +2519,13 @@
     }
     paintMicMode();
   });
-  $('startBtn').addEventListener('click', () => (state.phase === 'listening' ? stop() : start()));
+  $('startBtn').addEventListener('click', () => {
+    if (state.scheme === 'seed') {
+      if (state.seed.phase === 'listening') seedStop(); else seedStart();
+    } else {
+      if (state.phase === 'listening') stop(); else start();
+    }
+  });
 
   // ---------- WS 事件 → 字幕 / 降噪线 / 判停 / 读心 ----------
   function handlePacket(seat, packet) {
@@ -2239,11 +2649,11 @@
       // 中枢出声（应声 / 垫句 / 冷场接话）：中间大字就是车说的这一句；判断不进主画面。
       paintCarSpeech(data);
       return;
+    }
     if (data.event === 'recall_card') {
       // 主动召回卡（地点 / 电话 / 温度 / 日程 / 音乐 / 座椅 / 通风 / 提醒）：圆球下方，与已确认效果稿同套结构。
       paintRecallCard(data);
       return;
-    }
     }
     if (data.event === 'memory_write') {
       paintMemoryWrite(data);
@@ -2274,13 +2684,21 @@
 
   // ---------- 视频：彩色原画铺满 + 送读心的帧与屏上同像素 ----------
   async function cameraOn() {
+    const request = ++state.camera.request, turn = state.turn;
+    let stream;
+    const current = () => state.camera.request === request && state.turn === turn;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         video: {width: {ideal: 1280}, height: {ideal: 720}, facingMode: 'user'}, audio: false});
+      if (!current()) { stream.getTracks().forEach(track => track.stop()); return; }
       state.camera.stream = stream;
       const video = $('cam');
       video.srcObject = stream;
       await video.play().catch(() => {});
+      if (!current()) { stream.getTracks().forEach(track => track.stop()); return; }
+      // 只开相机也要能读心，但必须是用户显式操作后新建/复用本页本场。
+      if (state.scheme === 'original' && state.phase !== 'connecting') await ensureTextSession();
+      if (!current()) { stream.getTracks().forEach(track => track.stop()); return; }
       video.style.display = 'block';
       $('fallback').style.display = 'none';
       state.camera.on = true;
@@ -2290,10 +2708,12 @@
       if (!state.camera.last) $('d-frame').textContent = '（开画面后按 1 帧/秒送读心）';
       lwPaintStatus();
     } catch (error) {
-      addError('打开摄像头失败：' + error.message);
+      if (stream) stream.getTracks().forEach(track => track.stop());
+      if (current()) { cameraOff(); addError('打开摄像头失败：' + error.message); }
     }
   }
   function cameraOff() {
+    state.camera.request += 1;
     state.camera.on = false;
     if (state.camera.timer) { clearInterval(state.camera.timer); state.camera.timer = null; }
     if (state.camera.stream) state.camera.stream.getTracks().forEach(track => track.stop());
@@ -2307,13 +2727,20 @@
   $('camBtn').addEventListener('click', () => state.camera.on ? cameraOff() : cameraOn());
 
   const frameSocket = () => {
+    if (state.scheme === 'seed' && state.seed.ws && state.seed.ws.readyState === WebSocket.OPEN) {
+      return state.seed.ws;   // SeedRealtime 旁支：摄像头帧直入同一路 seed 中继
+    }
+    const sessionId = originalSessionId();
+    if (!sessionId) return null;
+    const current = socket => socket && socket.readyState === WebSocket.OPEN
+      && socket.nxSessionId === sessionId && socket.nxTurn === state.turn;
     for (const seat of SEATS) {
       const mic = state.mic[seat];
-      if (mic && mic.socket && mic.socket.readyState === WebSocket.OPEN) return mic.socket;
+      if (mic && current(mic.socket)) return mic.socket;
     }
     for (const seat of SEATS) {
       const socket = state.text.ws[seat];
-      if (socket && socket.readyState === WebSocket.OPEN) return socket;
+      if (current(socket)) return socket;
     }
     return null;
   };
@@ -2355,15 +2782,22 @@
   }
 
   // ---------- 文字验证：两席输入框 → 文字通道（发送即收住，走真读心 + 真记忆） ----------
-  // 这条通道与真麦那条链分开开会话：不占麦、不开 ASR，只把「这一席的整句原话」交给同一套
-  // 读心 / 判停口径 / 记忆写入（服务端 `/api/neixinxi/text`）。
+  // 文字与麦输入归属本页同一场：关麦席用 textWS；开麦席用同场 HTTP，不另建连接抢 ASR。
+  // 整句原话仍交给同一套读心 / 判停口径 / 记忆写入。
   function connectTextSeat(seat, sessionId) {
+    const turn = state.turn;
+    if (!sessionId || sessionId !== originalSessionId()) return Promise.reject(new Error('本场已结束'));
     return new Promise((resolve, reject) => {
       const existing = state.text.ws[seat];
-      if (existing && existing.readyState === WebSocket.OPEN) { resolve(); return; }
+      if (existing && existing.readyState === WebSocket.OPEN
+          && existing.nxSessionId === sessionId && existing.nxTurn === turn) { resolve(); return; }
+      if (existing) { try { existing.close(); } catch (error) { /* 已经关了 */ } }
       const socket = new WebSocket(location.origin.replace(/^http/, 'ws')
         + '/api/neixinxi/text?session_id=' + encodeURIComponent(sessionId) + '&seat=' + seat);
+      socket.nxSessionId = sessionId; socket.nxTurn = turn;
       state.text.ws[seat] = socket;
+      const current = () => state.turn === turn && originalSessionId() === sessionId
+        && state.text.ws[seat] === socket;
       let settled = false;
       const fail = reason => {
         if (settled) return;
@@ -2372,8 +2806,9 @@
         reject(new Error(reason));
       };
       const timer = setTimeout(() => fail('席 ' + seat + '（' + SEAT_NAME[seat] + '）文字通道 8 秒没接上'), 8000);
-      socket.onopen = () => { /* 等 ready 再算接上 */ };
+      socket.onopen = () => { if (!current()) fail('旧文字连接已结束'); };
       socket.onmessage = message => {
+        if (!current()) return;
         let packet;
         try { packet = JSON.parse(message.data); } catch (error) { return; }
         const data = packet.data || {};
@@ -2387,7 +2822,7 @@
       };
       socket.onerror = () => { if (!settled) fail('席 ' + seat + ' 的文字通道出错'); };
       socket.onclose = () => {
-        state.text.ws[seat] = null;
+        if (state.text.ws[seat] === socket) state.text.ws[seat] = null;
         if (!settled) fail('席 ' + seat + ' 的文字通道被关掉');
       };
     });
@@ -2414,60 +2849,49 @@
   }
 
   async function connectTextSeats(sessionId) {
-    await Promise.all(SEATS.map(seat => connectTextSeat(seat, sessionId)));
+    await Promise.all(SEATS.filter(seat => !(state.sessionId === sessionId && state.mic[seat]))
+      .map(seat => connectTextSeat(seat, sessionId)));
   }
 
   async function ensureTextSession() {
-    if (state.text.sessionId) {
-      const live = SEATS.every(seat => state.text.ws[seat]
-        && state.text.ws[seat].readyState === WebSocket.OPEN);
-      if (live) return state.text.sessionId;
-      try {
-        await connectTextSeats(state.text.sessionId);
+    if (state.scheme !== 'original' || state.phase === 'connecting') throw new Error('请等本场接通后再输入');
+    if (state.text.opening) return state.text.opening;
+    const turn = state.turn;
+    const existing = originalSessionId();
+    // 只有本页显式输入 / 开相机才建新场；同场断线重连也共享在途请求，避免互相顶掉 WS。
+    if (!existing) {
+      resetSessionDisplay();
+      state.logWin.sessionId = null; state.logWin.data = null; state.logWin.live = false;
+    }
+    const opening = (async () => {
+      if (existing) {
+        state.text.sessionId = existing;
+        await connectTextSeats(existing);
+        if (state.turn !== turn || originalSessionId() !== existing) throw new Error('本场已结束');
         paintTextLive();
-        return state.text.sessionId;
-      } catch (error) {
-        closeTextSockets();
-        state.text.sessionId = null;
-        paintTextLive();
+        return existing;
       }
-    }
-    const existing = await pickLiveSessionId();
-    if (existing) {
-      state.text.sessionId = existing;
-      rememberLive(existing);
-      $('d-session').textContent = existing;
-      await connectTextSeats(existing);
+      const response = await fetch('/api/neixinxi/open', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({eot: state.eotMode, thresholds: state.threshold}),
+      });
+      const info = await response.json();
+      if (!response.ok) throw new Error(info.error || ('HTTP ' + response.status));
+      if (state.turn !== turn || state.scheme !== 'original') {
+        endLiveSession(info.session_id);
+        throw new Error('本场已结束');
+      }
+      state.text.sessionId = info.session_id;
+      rememberLive(info.session_id);
+      paintOpenInfo(info);
+      await connectTextSeats(info.session_id);
+      if (state.turn !== turn || originalSessionId() !== info.session_id) throw new Error('本场已结束');
       paintTextLive();
-      return existing;
-    }
-    const response = await fetch('/api/neixinxi/open', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({eot: state.eotMode, thresholds: state.threshold}),
-    });
-    const info = await response.json();
-    if (!response.ok) throw new Error(info.error || ('HTTP ' + response.status));
-    state.text.sessionId = info.session_id;
-    rememberLive(info.session_id);
-    paintOpenInfo(info);
-    await connectTextSeats(state.text.sessionId);
-    paintTextLive();
-    return state.text.sessionId;
-  }
-
-  async function resumeLiveSession() {
-    try {
-      const id = await pickLiveSessionId();
-      if (!id) { paintTextLive(); return; }
-      state.text.sessionId = id;
-      rememberLive(id);
-      $('d-session').textContent = id;
-      await connectTextSeats(id);
-      paintTextLive();
-    } catch (error) {
-      addError('接回进行中的场次失败：' + (error.message || error));
-      paintTextLive();
-    }
+      return info.session_id;
+    })();
+    state.text.opening = opening;
+    try { return await opening; }
+    finally { if (state.text.opening === opening) state.text.opening = null; }
   }
 
   async function sendText(seat) {
@@ -2477,17 +2901,29 @@
       showError('空文本不发', '发出去的就是这一句完整原话：先输入一句，再点发送');
       return;
     }
+    const turn = state.turn;
     try {
-      await ensureTextSession();
-      const socket = state.text.ws[seat];
-      if (!socket || socket.readyState !== WebSocket.OPEN) {
-        throw new Error('席 ' + seat + '（' + SEAT_NAME[seat] + '）的文字通道没接上');
+      const sessionId = await ensureTextSession();
+      if (state.turn !== turn || sessionId !== originalSessionId()) return;
+      if (state.sessionId === sessionId && state.mic[seat]) {
+        // 同席另开 textWS 会顶掉 ASR；使用已有的同场文字入口。
+        const response = await fetch('/api/neixinxi/say', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({session_id: sessionId, seat: seat, text: text}),
+        });
+        const body = await response.json();
+        if (state.turn !== turn || sessionId !== originalSessionId()) return;
+        if (!response.ok) throw new Error(body.error || ('HTTP ' + response.status));
+      } else {
+        const socket = state.text.ws[seat];
+        if (!socket || socket.readyState !== WebSocket.OPEN || socket.nxSessionId !== sessionId
+            || socket.nxTurn !== turn) throw new Error('本场文字通道没接上');
+        socket.send(JSON.stringify({cmd: 'text', text: text}));
       }
-      socket.send(JSON.stringify({cmd: 'text', text: text}));
-      input.value = '';
+      if (input.value.trim() === text) input.value = '';
       clearNotice();
     } catch (error) {
-      showError('文字没发出去', error.message || String(error));
+      if (state.turn === turn) showError('文字没发出去', error.message || String(error));
     }
   }
 
@@ -2495,11 +2931,14 @@
     const panel = $('textPanel');
     panel.classList.toggle('open');
     if (panel.classList.contains('open') && !state.text.sessionId) {
-      ensureTextSession().catch(error => addError('文字通道开不了：' + (error.message || error)));
+      const turn = state.turn;
+      ensureTextSession().catch(error => {
+        if (state.turn === turn) addError('文字通道开不了：' + (error.message || error));
+      });
     }
   });
   $('textStopBtn').addEventListener('click', () => {
-    endLiveSession(state.text.sessionId);
+    if (state.scheme === 'original') stop();
   });
   SEATS.forEach(seat => {
     $('textSend-' + seat).addEventListener('click', () => sendText(seat));
@@ -2512,16 +2951,18 @@
   $('d-mem-go').addEventListener('click', async () => {
     const query = String($('d-mem-query').value || '').trim();
     if (!query) { addError('先写一个问法再查（例如：副驾是谁）'); return; }
-    if (!state.text.sessionId) { addError('还没有会话：先发一句文字再查'); return; }
+    const sessionId = originalSessionId(), turn = state.turn;
+    if (!sessionId) { addError('还没有本场会话：先开始本轮输入再查'); return; }
     try {
       const response = await fetch('/api/neixinxi/memory?session_id='
-        + encodeURIComponent(state.text.sessionId) + '&q=' + encodeURIComponent(query) + '&seat=D');
+        + encodeURIComponent(sessionId) + '&q=' + encodeURIComponent(query) + '&seat=D');
       const body = await response.json();
+      if (state.turn !== turn || sessionId !== originalSessionId()) return;
       if (!response.ok) throw new Error(body.error || ('HTTP ' + response.status));
       paintMemoryRecall(Object.assign({}, body.query || {},
         {attempt: 1, note: '按「' + query + '」再查一次（查的是记忆库）'}));
     } catch (error) {
-      addError('再查失败：' + (error.message || error));
+      if (state.turn === turn) addError('再查失败：' + (error.message || error));
     }
   });
 
@@ -2546,6 +2987,8 @@
   const params = new URLSearchParams(location.search);
   if (params.get('eot') === 'offline') state.eotMode = 'offline';
   if (params.get('eot') === 'real') state.eotMode = 'real';
+  // ?seed=mock：SeedRealtime 旁支强制走离线 mock（缺真链凭据时联调用；页面照实标 mock，不冒充真链）。
+  if (params.get('seed') === 'mock') state.seed.seedMock = true;
 
   // ?demo=1：不带麦、不连服务，只按已拍视觉演一遍（字幕 + 三层鬼畜叠字），给验收看观感。
   // 真链跑起来后这条分支完全不走（默认无参数）。
@@ -2571,10 +3014,15 @@
     setTimeout(() => { $('modePill').textContent = '演示档 · 不连服务'; }, 300);
   }
   if (params.get('demo') === '1') demoPreview();
-  else resumeLiveSession();
+  else {
+    // 打开 / 刷新只展示空闲页，不擅自接回服务器上还活着的验收场。
+    rememberLive('');
+    paintTextLive();
+  }
 
   // ---------- 主画面通告：只有底噪就说出来（只写在抽屉里不算） ----------
   function monitorGate() {
+    if (state.scheme === 'seed') return;   // Seed 旁支不判降噪线（模型自己听）
     if (state.phase !== 'listening') return;
     if (state.noticeKind && state.noticeKind !== 'gate') return;   // 中断/出错通告优先，别被盖掉
     const now = performance.now();
@@ -2599,6 +3047,7 @@
 
   SEATS.forEach(seat => { paintThreshold(seat); paintLevel(seat); paintSeat(seat); });
   refreshDevices();
+  paintSchemeChrome();
   paintStartButton();
   setInterval(monitorGate, 400);
   // 中间的球：听着偏冷、车开口偏暖；电平由两席真实的降噪后电平推
@@ -2624,7 +3073,11 @@
   setInterval(paintOrb, 200);
   // 详情开着才去问「这一拍的判断」（关着不发请求，也不占主画面）
   setInterval(() => { if ($('drawer').classList.contains('open')) loadHub(); }, 1200);
-  window.addEventListener('beforeunload', () => SEATS.forEach(stopSeat));
+  window.addEventListener('beforeunload', () => {
+    state.turn += 1;
+    closeTextSockets();
+    SEATS.forEach(stopSeat);
+  });
 })();
 </script>
 </body>

@@ -239,6 +239,18 @@ class NeixinxiLogWriter:
         self.run_count += 1
         return run_id
 
+    def record_seed(self, name, payload, t_ms):
+        """SeedRealtime 旁支的真实事件（连通 / 音视频 / 回复 / 工具 / 错误）。
+
+        只记实际发生的；不编造旧链（判停 / 读心 / Agent）指标。音频 delta 只记字节数，
+        不把 Base64 音频写进日志。"""
+        payload = dict(payload or {})
+        return self._append({
+            "track": "left", "kind": "seed", "t_ms": int(t_ms),
+            "payload": {"name": name, "data": payload,
+                        "truth": "SeedRealtime 旁支真实事件（来源照实记录）"},
+        })
+
     def close(self):
         pass
 
