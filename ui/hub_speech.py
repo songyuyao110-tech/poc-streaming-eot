@@ -66,9 +66,11 @@ class HubSpeech:
         self.judges = build_judges(self.mode)
         self.gates = {
             seat: GateKeeper(accept_fn=self.judges["accept"], scene_fn=mind.scene_snapshot,
-                             seat=seat, ack_fn=self.judges["ack"],
+                             seat=seat,
+                             ack_fn=self.judges["ack"] if self.cfg.ack_enabled else None,
                              pace_fn=self.judges["pace"], cushion_fn=self.judges["cushion"],
-                             floor_fn=self.judges["floor"], quiet_fn=self.judges["quiet"])
+                             floor_fn=self.judges["floor"],
+                             quiet_fn=self.judges["quiet"] if self.cfg.quiet_enabled else None)
             for seat in self.seats}
         self.lock = RLock()
         self.version = {seat: 0 for seat in self.seats}
@@ -291,6 +293,15 @@ class HubSpeech:
             self.hub_said[seat].append({"t_ms": int(now_ms), "text": text, "slot": slot})
             if len(self.hub_said[seat]) > 8:
                 self.hub_said[seat] = self.hub_said[seat][-8:]
+
+    def note_formal_spoken(self, seat, now_ms, text):
+        """正式回话上屏后登记「说过」。
+
+        2026-12-01：以前只有实时侧（应声/垫句）记 last_spoken，正式回话不记，
+        于是「离上一声 ≥1 秒」的闸看不到正式那句，应声/垫句可能紧贴着它再补一句。
+        **不开插话窗**：正式侧出声不把人的下一句判成插话（那条口径还没拍）。
+        """
+        self._note_spoken(seat, now_ms, text, "formal")
 
     def _skip(self, seat, now_ms, slot, reason):
         with self.lock:

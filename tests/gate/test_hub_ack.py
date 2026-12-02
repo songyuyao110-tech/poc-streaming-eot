@@ -501,8 +501,14 @@ class BenchContract(unittest.TestCase):
                 return None
         gates = hub_gates(Mind())
         self.assertIn("D", gates, gates)
-        self.assertIsNotNone(gates["D"].ack_fn, "双席链路挂了应声判断（第三路）")
-        self.assertIn("8009", gates["D"]._ack_source()["source"])
+        # 2026-12-01：应声默认关闭（产品决定）。这一路跟着开关走：
+        # 开着才挂第三路判断；关着就不挂（也不白花一次模型调用）。
+        from gate.turn_session import TurnConfig
+        if TurnConfig().ack_enabled:
+            self.assertIsNotNone(gates["D"].ack_fn, "应声开着时必须挂第三路判断")
+            self.assertIn("8009", gates["D"]._ack_source()["source"])
+        else:
+            self.assertIsNone(gates["D"].ack_fn, "应声关闭时不挂第三路判断")
 
 
 if __name__ == "__main__":

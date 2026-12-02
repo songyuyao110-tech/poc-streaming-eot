@@ -2399,28 +2399,38 @@ class NeixinxiZoom:
             text = queue[0] if queue else None
             if not text:
                 return
-        # 这一句已经收住了：**必须交给主链**，页面上那一拍「要不要回答」只作记录带着走。
-        # 两个吞句的坑（2026-11-17 真页面实测）：①判断结论是「按版」的，前一趟还在跑时
-        # 这句要等 3~5 秒，等回来结论已过期 → 判「不回答」被永久丢掉；②判断自己回话说不了。
-        # 决定性的闸在主链那一趟（同一套 8009 判断 + 主链的闸），页面不再替它吞句。
-        page_accept = self._formal_wait_accept(seat, timeout_ms=900)
-        with self.formal_lock:
-            if self.formal_done.get(seat) == text or self.formal_busy.get(seat):
-                return
-            sentence = self._formal_sentence(seat, text)
-            if not sentence:
-                # 整段就是已经收住 / 已经办过的那句：不重发，也不留在队首空转
+            # 2026-12-01：占位提前到「取队首」这一刻，不再等下面那 900ms 快照。
+            # 以前这段准备期 formal_busy 仍是 False，别的出声路径会以为「这席没在办理」。
+            self.formal_busy[seat] = True
+        handoff = False
+        try:
+            # 这一句已经收住了：**必须交给主链**，页面上那一拍「要不要回答」只作记录带着走。
+            # 两个吞句的坑（2026-11-17 真页面实测）：①判断结论是「按版」的，前一趟还在跑时
+            # 这句要等 3~5 秒，等回来结论已过期 → 判「不回答」被永久丢掉；②判断自己回话说不了。
+            # 决定性的闸在主链那一趟（同一套 8009 判断 + 主链的闸），页面不再替它吞句。
+            page_accept = self._formal_wait_accept(seat, timeout_ms=900)
+            with self.formal_lock:
+                if self.formal_done.get(seat) == text:
+                    return
+                sentence = self._formal_sentence(seat, text)
+                if not sentence:
+                    # 整段就是已经收住 / 已经办过的那句：不重发，也不留在队首空转
+                    self.formal_done[seat] = text
+                    queue = self.formal_pending.get(seat) or []
+                    if queue and queue[0] == text:
+                        queue.pop(0)
+                    return
                 self.formal_done[seat] = text
                 queue = self.formal_pending.get(seat) or []
                 if queue and queue[0] == text:
-                    queue.pop(0)
-                return
-            self.formal_done[seat] = text
-            queue = self.formal_pending.get(seat) or []
-            if queue and queue[0] == text:
-                queue.pop(0)                      # 只出队这一句，后面收住的句子还在队里
-            self.formal_busy[seat] = True
-            self.formal_sent[seat] = text          # 记「这次收到的整段原话」，下一次才好切前缀
+                    queue.pop(0)                  # 只出队这一句，后面收住的句子还在队里
+                self.formal_sent[seat] = text      # 记「这次收到的整段原话」，下一次才好切前缀
+                handoff = True
+        finally:
+            if not handoff:
+                # 没有交给 worker：占位由这里释放（交给了 worker 就由它的 finally 释放）
+                with self.formal_lock:
+                    self.formal_busy[seat] = False
         Thread(target=self._formal_worker, args=(seat, sentence, page_accept), daemon=True).start()
 
     def _formal_enqueue(self, seat, text):
@@ -2602,6 +2612,9 @@ class NeixinxiZoom:
                  "mode": self.eot_mode, "latency_ms": round((time.monotonic() - began) * 1000, 1)}
         self.car_log.append(event)
         del self.car_log[:-8]
+        # 正式回话也算「车说过一句」：登记之后，所有按「离上一声 ≥N 秒」判的出声闸
+        # （应声 / 垫句）都能看见这一句，不会紧贴着它再补一句。
+        self.speech.note_formal_spoken(seat, event["t_ms"], said)
         self._on_event(event)
 
     # ---- 文字验证通道（不靠真麦）：发送即收住，走同一条读心 + 记忆 ----
@@ -3627,7 +3640,7 @@ def neixinxi_open():
                     "memory": zoom.memory.status(),
                     "text_channel": "/api/neixinxi/text?session_id=…&seat=D|P",
                     "limits": ("判停只判说完没说完；页面那一拍「要不要回答」只记录，"
-                               "收住后交主链跑闸 + 工具 + Agent，回执上屏；"
+                               "收住后交主链开闸 + 工具 + Agent，回执上屏；"
                                "读心 / 判停 / 主链事件写入运行日志；"
                                "记忆写入仍需读心落地 + 写前快判断通过")}), 200
 

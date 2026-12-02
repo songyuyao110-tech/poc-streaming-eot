@@ -130,9 +130,10 @@ class TurnConfig:
     shortlist_reissue: bool = True
     warm_llm: bool = True               # one tiny completion on the first partial (hides cold start)
     tool_set: str = TOOL_SET              # the PoC's only tool set: core_score (242 tools / 17 domains)
-    # 期一（2026-11-16）：应一声——中枢的「陪着说」，不是回答。`ack_enabled=False` 只用于 A/B 回放
-    # （对照「收住时刻、开闸结论与改动前一致」）；频次与字数两道闸的数值在 `gate/hub_ack.py`。
-    ack_enabled: bool = True
+    # 期一（2026-11-16）：应一声——中枢的「陪着说」，不是回答。
+    # 2026-12-01 产品决定：**应声也去掉**（和冷场同批）→ 默认关闭。改回 True 即恢复。
+    # 关掉后：三个等待档都不再「嗯」；应声判断也不再发起（不白花一次模型调用）。
+    ack_enabled: bool = False
     ack_gap_ms: int = 3000
     # 期二（2026-11-16）：垫一句——同一句「陪着说」，但**记住**（进上下文）、仍不开闸。
     # `cushion_enabled=False` 只用于 A/B 回放（对照「收口时刻、开闸结论与期一逐毫秒一致」），
@@ -144,8 +145,9 @@ class TurnConfig:
     # **连这一问都不发**，回到改动前的「人一开口就作废本轮」那条老路。
     floor_enabled: bool = True
     # 期四（2026-11-16）：冷场三选——安静到刻度、真的没人说话才问一次（再等 / 主动接一句 / 问一句）。
-    # `quiet_enabled=False` 只用于 A/B 回放（对照「没有冷场需要开口的那一段，行为与关掉冷场时一致」）。
-    quiet_enabled: bool = True
+    # 2026-12-01 产品决定：**去掉冷场能力** → 默认关闭。代码与开关保留，改回 True 即整条恢复。
+    # 关掉后：不发起冷场判断、不算安静刻度、不发 slot="quiet" 的出声，也没有 quiet_* 计数变化。
+    quiet_enabled: bool = False
 
     def __post_init__(self):
         if self.tool_set != TOOL_SET:

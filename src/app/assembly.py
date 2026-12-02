@@ -45,10 +45,13 @@ def hub_gates(mind, seats: Iterable[str] = DUAL_SEATS) -> dict[str, Any]:
     from gate.hub_pace import build_cushion_fn, build_pace_fn
     from gate.hub_quiet import build_quiet_fn
     from gate.hub_gate import GateKeeper
+    from gate.turn_session import TurnConfig
+    cfg = TurnConfig()
     return {seat: GateKeeper(accept_fn=build_accept_fn(), scene_fn=mind.scene_snapshot, seat=seat,
-                             ack_fn=build_ack_fn(), pace_fn=build_pace_fn(),
+                             ack_fn=build_ack_fn() if cfg.ack_enabled else None,
+                             pace_fn=build_pace_fn(),
                              cushion_fn=build_cushion_fn(), floor_fn=build_floor_fn(),
-                             quiet_fn=build_quiet_fn())
+                             quiet_fn=build_quiet_fn() if cfg.quiet_enabled else None)
             for seat in seats}
 
 

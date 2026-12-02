@@ -81,7 +81,11 @@ class Browser:
             raise RuntimeError("no chrome-headless-shell / Chrome found")
         self.port = free_port()
         self.profile = tempfile.mkdtemp(prefix="neixinxi-cdp-")
-        flags = [] if "headless-shell" in str(self.binary) else ["--headless=new"]
+        # 页面是桌面版式：800×600（headless 默认）会把「开始双路」挤出视口，
+        # 鼠标点击落在视口外（elementFromPoint 返回 null）。这里固定一个桌面视口。
+        flags = ["--window-size=1440,900"]
+        if "headless-shell" not in str(self.binary):
+            flags = ["--headless=new", *flags]
         self.proc = subprocess.Popen(
             [str(self.binary), *flags, "--remote-debugging-port=%d" % self.port,
              "--user-data-dir=" + self.profile, "--no-first-run", "--disable-gpu",
@@ -243,6 +247,14 @@ def main():
     browser = Browser(url)
     try:
         check("假麦替身装上", browser.js(FAKE_MIC) == "ok", browser.js(FAKE_MIC))
+        # 开始/设备/画面这些控件在右侧抽屉里（默认收起，收起时在视口外，鼠标点不到）。
+        # 先把抽屉打开，再点「开始双路」。
+        browser.js("document.getElementById('drawerBtn').click(); 'opened'")
+        check("抽屉打开后「开始双路」在视口内",
+              wait_until(lambda: browser.js(
+                  "(() => { const r = document.getElementById('startBtn').getBoundingClientRect();"
+                  "return (r.left >= 0 && r.left + r.width <= innerWidth && r.width > 0) ? 'in' : 'out'; })()"
+              ) == "in", 5))
         print("[1] 同一轮收听：出字 → 停住几秒 → 再开口，新的话照样上屏")
         browser.click("startBtn")
         check("两条识别通道都接上后才变成「停止」",
@@ -259,7 +271,7 @@ def main():
               "导航" in snapshot(browser)["D"], snapshot(browser))
         browser.js("window.__fakeMic.setLevel(0)")
         check("停住后主画面写明「声音没过线，不会上屏」",
-              wait_until(lambda: snapshot(browser)["noticeTitle"] == "声音没过线，不会上屏"
+              wait_until(lambda: snapshot(browser)["noticeTitle"] == "两席都在降噪线以下，只有底噪"
                          and "show" in snapshot(browser)["notice"]
                          and "gate" in snapshot(browser)["notice"], 8), snapshot(browser))
         # 验收 2：这句被判停收住、交给读心并停在边界上之后，字幕另起一句（用过的字清掉）
