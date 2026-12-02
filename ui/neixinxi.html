@@ -118,6 +118,48 @@
   #notice.info b{color:var(--teal-soft)}
   #hint{position:absolute;left:50%;bottom:calc(34px + 96px);z-index:44;transform:translateX(-50%);
         font-size:12px;letter-spacing:.06em;color:rgba(255,255,255,.42);transition:opacity .6s;text-align:center}
+  /* ---------- 主动召回卡：左侧示意 + 类型名 + 关键信息 + 一个主按钮（圆球下方，与已确认效果稿同套结构） ---------- */
+  #recallCard{position:absolute;left:50%;bottom:168px;z-index:55;transform:translateX(-50%) translateY(10px);
+           display:none;width:min(520px,92vw);min-height:168px;overflow:hidden;border-radius:22px;
+           border:1px solid rgba(255,230,190,.28);
+           background:linear-gradient(180deg,rgba(18,16,14,.82),rgba(10,10,12,.90));
+           backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
+           box-shadow:0 18px 50px rgba(0,0,0,.45),0 0 0 1px rgba(255,196,132,.08),0 0 40px rgba(240,169,59,.12);
+           opacity:0;transition:opacity .42s ease,transform .42s ease}
+  #recallCard.show{display:flex;opacity:1;transform:translateX(-50%) translateY(0)}
+  #recallCard .visual{position:relative;flex:0 0 168px;overflow:hidden}
+  #recallCard .visual svg{position:absolute;inset:0;width:100%;height:100%}
+  #recallCard .body{flex:1;padding:18px 20px 16px 18px;display:flex;flex-direction:column;min-width:0}
+  #recallCard .kicker{font-size:11px;letter-spacing:.32em;color:rgba(255,213,150,.86);margin-bottom:8px}
+  #recallCard .body h2{margin:0;font-size:22px;font-weight:800;letter-spacing:.04em;color:#fff8ef;line-height:1.3;overflow-wrap:anywhere}
+  #recallCard .body h2.phone{letter-spacing:.08em;font-variant-numeric:tabular-nums}
+  #recallCard .addr{margin:8px 0 0;font-size:13.5px;line-height:1.5;color:rgba(255,255,255,.72)}
+  #recallCard .meta{margin:6px 0 0;font-size:12px;letter-spacing:.06em;color:rgba(255,255,255,.45)}
+  #recallCard .actions{margin-top:auto;padding-top:14px;display:flex;align-items:center;gap:10px}
+  #recallCard .go{font:inherit;font-size:13px;letter-spacing:.12em;color:#1a1208;cursor:pointer;
+                 background:linear-gradient(180deg,#ffd89a,#f0a93b);border:0;border-radius:999px;
+                 padding:8px 16px;font-weight:700;transition:transform .12s ease}
+  #recallCard .go:hover{transform:translateY(-1px)}
+  #recallCard .go.ghost{background:transparent;color:rgba(255,232,200,.86);border:1px solid rgba(255,230,190,.32);padding:7px 15px}
+  #recallCard .stepper{display:flex;align-items:center;gap:10px}
+  #recallCard .step{width:36px;height:36px;border-radius:50%;border:0;font:inherit;font-size:20px;font-weight:700;
+                   display:grid;place-items:center;line-height:1;cursor:pointer}
+  #recallCard .step.pri{background:linear-gradient(180deg,#ffd89a,#f0a93b);color:#1a1208}
+  #recallCard .step.ghost{background:rgba(255,255,255,.08);color:rgba(255,232,200,.86);border:1px solid rgba(255,230,190,.28)}
+  #recallCard .temp-now{font-size:20px;font-weight:800;letter-spacing:.06em;color:#fff8ef;min-width:64px;text-align:center}
+  #recallCard .card-fb{display:none;margin-top:10px;font-size:11.5px;letter-spacing:.03em;color:#bff0dd;
+                      background:rgba(47,214,196,.12);border:1px solid rgba(47,214,196,.3);
+                      padding:5px 10px;border-radius:8px;line-height:1.4}
+  #recallCard .card-fb.show{display:block}
+  #recallCard .v-map{background:radial-gradient(circle at 62% 48%, rgba(240,169,59,.35), rgba(240,169,59,0) 42%),linear-gradient(160deg,#1a2428 0%,#10161a 100%)}
+  #recallCard .v-phone{background:radial-gradient(circle at 50% 42%, rgba(240,169,59,.32), rgba(240,169,59,0) 46%),linear-gradient(160deg,#1c2018 0%,#10140f 100%)}
+  #recallCard .v-temp{background:radial-gradient(circle at 50% 46%, rgba(240,169,59,.28), rgba(47,214,196,.08) 42%, transparent 64%),linear-gradient(160deg,#1a2224 0%,#101618 100%)}
+  #recallCard .v-cal{background:radial-gradient(circle at 50% 40%, rgba(240,169,59,.3), rgba(240,169,59,0) 50%),linear-gradient(160deg,#221c16 0%,#14110e 100%)}
+  #recallCard .v-music{background:radial-gradient(circle at 50% 48%, rgba(240,169,59,.34), rgba(240,169,59,0) 48%),linear-gradient(160deg,#1a1620 0%,#100e14 100%)}
+  #recallCard .v-seat{background:radial-gradient(circle at 50% 44%, rgba(47,214,196,.22), rgba(47,214,196,0) 50%),linear-gradient(160deg,#16201e 0%,#0e1414 100%)}
+  #recallCard .v-air{background:radial-gradient(circle at 48% 46%, rgba(111,240,226,.22), rgba(111,240,226,0) 52%),linear-gradient(160deg,#152026 0%,#0e1418 100%)}
+  #recallCard .v-note{background:radial-gradient(circle at 50% 42%, rgba(240,169,59,.28), rgba(240,169,59,0) 50%),linear-gradient(160deg,#201816 0%,#140f0e 100%)}
+
 
   /* ---------- 详情（默认关上）：判断 / 设备 / 音量 / 记忆 / 原始事件都在这里 ---------- */
   #drawer{position:absolute;right:0;top:0;bottom:0;width:min(440px,92vw);z-index:80;
@@ -365,6 +407,18 @@
 
   <div id="notice"><b id="notice-title"></b><span id="notice-body"></span></div>
   <div id="hint">主画面只有：车里看到什么 · 车有没有在说 · 人在说什么 · 读心此刻怎么看。设备、门限和判断都在「详情」里。</div>
+  <div id="recallCard" role="status">
+    <div class="visual" id="recallVisual"></div>
+    <div class="body">
+      <div class="kicker" id="recallKicker"></div>
+      <h2 id="recallTitle"></h2>
+      <p class="addr" id="recallLine"></p>
+      <p class="meta" id="recallMeta"></p>
+      <div class="actions" id="recallActions"></div>
+      <div class="card-fb" id="recallFb"></div>
+    </div>
+  </div>
+
 
   <aside id="drawer">
     <button class="close" id="drawerClose" title="收起">×</button>
@@ -597,6 +651,24 @@
       state.text.ws[seat] = null;
       if (socket) { try { socket.close(); } catch (error) { /* 已经关了 */ } }
     });
+  function resetSessionDisplay() {
+    if (carHideTimer) { clearTimeout(carHideTimer); carHideTimer = null; }
+    paintCarSpeech({text: ''});
+    $('carText').textContent = '';
+    $('mindLayer').replaceChildren();
+    state.sceneSummary = ''; state.lastNarration = ''; state.lastScene = ''; state.carLog = [];
+    state.memory = {write: null, skip: null, recall: null, store: null};
+    ['d-prior', 'd-scene', 'd-scene-src', 'd-lanes', 'd-memory',
+     'd-mem-write', 'd-mem-skip', 'd-mem-recall'].forEach(id => { $(id).textContent = '—'; });
+    $('memText').textContent = '本场还没有记忆查询结果';
+    $('memPill').classList.remove('hit');
+    hideRecallCard();
+    SEATS.forEach(seat => {
+      state.text[seat] = ''; state.final[seat] = ''; state.eot[seat] = null; state.wait[seat] = null;
+      state.speaking[seat] = false; state.quiet[seat] = true; state.level[seat] = -90;
+      paintSeat(seat); paintLevel(seat);
+    });
+  }
   }
   function paintTextLive() {
     const hint = $('textLiveHint');
@@ -1138,6 +1210,81 @@
     }
     $('d-mem-recall').style.whiteSpace = 'pre-line';
   }
+  // ---------- 主动召回卡：左侧示意 + 类型名 + 关键信息 + 一个主按钮（圆球下方，与已确认效果稿同套结构） ----------
+  const RECALL_VISUALS = {
+    poi: '<svg viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg"><g fill="none" stroke="rgba(180,210,210,.28)" stroke-width="1.2"><path d="M8 42 H160 M8 86 H160 M8 128 H160"/><path d="M36 10 V158 M84 10 V158 M128 10 V158"/><path d="M8 42 C40 36, 70 58, 110 50 S150 70, 160 66" stroke="rgba(111,240,226,.35)" stroke-width="2"/><path d="M36 10 C40 80, 48 110, 36 158" stroke="rgba(255,255,255,.16)" stroke-width="2"/></g><circle cx="104" cy="78" r="16" fill="rgba(240,169,59,.22)" stroke="rgba(240,169,59,.7)" stroke-width="1.5"/><path d="M104 54c-9.4 0-17 7.4-17 16.6 0 12.4 17 31.4 17 31.4s17-19 17-31.4C121 61.4 113.4 54 104 54z" fill="#f0a93b"/><circle cx="104" cy="70.5" r="5.2" fill="#1a1208"/></svg>',
+    phone: '<svg viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg"><circle cx="84" cy="86" r="46" fill="none" stroke="rgba(240,169,59,.2)" stroke-width="1.5"/><circle cx="84" cy="86" r="32" fill="none" stroke="rgba(240,169,59,.32)" stroke-width="1.5"/><rect x="66" y="58" width="36" height="58" rx="18" fill="#f0a93b"/><rect x="72" y="66" width="24" height="34" rx="6" fill="#1a1208"/><circle cx="84" cy="106" r="3.2" fill="#1a1208"/></svg>',
+    temp: '<svg viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg"><path d="M84 128 A44 44 0 1 1 128 84" fill="none" stroke="rgba(240,169,59,.55)" stroke-width="8" stroke-linecap="round"/><path d="M128 84 A44 44 0 0 1 84 128" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="8" stroke-linecap="round"/><text x="84" y="92" text-anchor="middle" font-size="32" font-weight="800" fill="#fff8ef" font-family="Noto Sans CJK SC,sans-serif">24°</text></svg>',
+    calendar: '<svg viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg"><rect x="46" y="48" width="76" height="78" rx="10" fill="rgba(255,248,239,.06)" stroke="rgba(240,169,59,.7)" stroke-width="2"/><rect x="46" y="48" width="76" height="22" rx="10" fill="#f0a93b"/><rect x="46" y="60" width="76" height="10" fill="#f0a93b"/><circle cx="64" cy="48" r="4" fill="#1a1208"/><circle cx="104" cy="48" r="4" fill="#1a1208"/><text x="84" y="104" text-anchor="middle" font-size="28" font-weight="800" fill="#fff8ef" font-family="Noto Sans CJK SC,sans-serif">27</text></svg>',
+    music: '<svg viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg"><circle cx="84" cy="86" r="44" fill="#161018" stroke="rgba(240,169,59,.55)" stroke-width="3"/><circle cx="84" cy="86" r="30" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="1.5"/><circle cx="84" cy="86" r="18" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="1.2"/><circle cx="84" cy="86" r="8" fill="#f0a93b"/><circle cx="84" cy="86" r="3" fill="#1a1208"/></svg>',
+    seat: '<svg viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg"><path d="M70 40h28a8 8 0 0 1 8 8v36" fill="none" stroke="#f0a93b" stroke-width="8" stroke-linecap="round"/><path d="M58 86h62a10 10 0 0 1 10 10v8H56v-8a10 10 0 0 1 10-10z" fill="#f0a93b"/><path d="M62 112v16M116 112v16" fill="none" stroke="rgba(111,240,226,.8)" stroke-width="7" stroke-linecap="round"/></svg>',
+    air: '<svg viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg"><path d="M36 64 C70 52, 100 76, 136 60" fill="none" stroke="#6ff0e2" stroke-width="4" stroke-linecap="round"/><path d="M40 86 C76 70, 104 98, 140 80" fill="none" stroke="rgba(240,169,59,.85)" stroke-width="4" stroke-linecap="round"/><path d="M36 108 C72 94, 102 122, 136 106" fill="none" stroke="rgba(111,240,226,.55)" stroke-width="4" stroke-linecap="round"/></svg>',
+    note: '<svg viewBox="0 0 168 168" xmlns="http://www.w3.org/2000/svg"><circle cx="84" cy="86" r="38" fill="none" stroke="rgba(240,169,59,.35)" stroke-width="3"/><path d="M84 62v26l16 10" fill="none" stroke="#f0a93b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="84" cy="86" r="4" fill="#f0a93b"/></svg>'
+  };
+  let recallHideTimer = null;
+  let recallFbTimer = null;
+  function recallFeedback(label) {
+    const fb = $('recallFb');
+    if (!fb) return;
+    fb.textContent = '✓ 已收到：' + label + '（本切片不接真车执行）';
+    fb.classList.add('show');
+    if (recallFbTimer) clearTimeout(recallFbTimer);
+    recallFbTimer = setTimeout(() => fb.classList.remove('show'), 2000);
+  }
+  function hideRecallCard() {
+    const box = $('recallCard');
+    if (box) box.classList.remove('show');
+  }
+  function paintRecallCard(data) {
+    const card = (data && data.card) || {};
+    const kind = String(card.kind || '');
+    if (!kind) { hideRecallCard(); return; }
+    $('recallVisual').className = 'visual v-' + kind;
+    $('recallVisual').innerHTML = RECALL_VISUALS[kind] || '';
+    $('recallKicker').textContent = String(card.kicker || '');
+    const title = $('recallTitle');
+    title.textContent = String(card.title || '');
+    title.className = kind === 'phone' ? 'phone' : '';
+    $('recallLine').textContent = String(card.line || '');
+    $('recallMeta').textContent = String(card.meta || '');
+    const actions = $('recallActions');
+    actions.textContent = '';
+    const mkBtn = (label, primary) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'go' + (primary ? '' : ' ghost');
+      b.textContent = label;
+      b.addEventListener('click', () => recallFeedback(label));
+      return b;
+    };
+    if (kind === 'temp') {
+      const stepper = document.createElement('div');
+      stepper.className = 'stepper';
+      const minus = document.createElement('button');
+      minus.type = 'button';
+      minus.className = 'step ' + (card.temp_direction === 'cooler' ? 'pri' : 'ghost');
+      minus.textContent = '−';
+      minus.addEventListener('click', () => recallFeedback('温度调低'));
+      const now = document.createElement('span');
+      now.className = 'temp-now';
+      now.textContent = (card.temperature != null ? card.temperature : 24) + '°';
+      const plus = document.createElement('button');
+      plus.type = 'button';
+      plus.className = 'step ' + (card.temp_direction === 'warmer' ? 'pri' : 'ghost');
+      plus.textContent = '+';
+      plus.addEventListener('click', () => recallFeedback('温度调高'));
+      stepper.append(minus, now, plus);
+      actions.appendChild(stepper);
+    } else {
+      actions.appendChild(mkBtn(card.button || '确认', true));
+      if (card.button2) actions.appendChild(mkBtn(card.button2, false));
+    }
+    const box = $('recallCard');
+    box.classList.add('show');
+    if (recallHideTimer) clearTimeout(recallHideTimer);
+    recallHideTimer = setTimeout(hideRecallCard, 12000);
+  }
+
 
   const rand = (a, b) => a + Math.random() * (b - a);
   function placeLine(el, metrics) {
@@ -1862,6 +2009,7 @@
     clearNotice();
     state.phase = 'connecting';
     paintStartButton();
+    hideRecallCard();
     $('hint').style.opacity = '0';
     state.sceneSummary = ''; state.lastNarration = '';
     $('d-prior').textContent = '—'; $('d-scene').textContent = '—'; $('d-scene-src').textContent = '—';
@@ -2091,6 +2239,11 @@
       // 中枢出声（应声 / 垫句 / 冷场接话）：中间大字就是车说的这一句；判断不进主画面。
       paintCarSpeech(data);
       return;
+    if (data.event === 'recall_card') {
+      // 主动召回卡（地点 / 电话 / 温度 / 日程 / 音乐 / 座椅 / 通风 / 提醒）：圆球下方，与已确认效果稿同套结构。
+      paintRecallCard(data);
+      return;
+    }
     }
     if (data.event === 'memory_write') {
       paintMemoryWrite(data);

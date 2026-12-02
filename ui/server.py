@@ -47,6 +47,8 @@ if os.environ.get("POC_ALLOW_LOCAL_LITELLM") == "1":
             raise FileNotFoundError("Local LiteLLM model unavailable")
 
     _cpr.existing_slow_configuration = _poc_existing_slow_configuration
+import poi_recall                         # 高德 POI 搜索（card_recall 只负责「按名搜对那一条」）
+import card_recall                        # 8 卡判断层：收住后模型看「人话 + 读心」决定出哪种召回卡
 from hub_speech import HubSpeech          # 中枢出声接线（判断全走 gate/ 现成那批，不新判）
 from neixinxi_log import NeixinxiLogReader, NeixinxiLogWriter
 
@@ -2123,6 +2125,15 @@ class NeixinxiZoom:
         self.speech = HubSpeech(self.mind, DUAL_SEATS,
                                 mode="model" if self.eot_mode == "real" else "rule")
         self.hub_version = {seat: None for seat in DUAL_SEATS}   # 最近一版：判停读完按它回填
+        # 目的地召回：这一席最近一句已召回过的原话（归一化后）。同句不重复召回；后台线程跑高德，不堵判停。
+        self.poi_sent = {seat: "" for seat in DUAL_SEATS}
+        self.poi_city = str(os.environ.get("POI_DEFAULT_CITY", poi_recall.DEFAULT_CITY) or "").strip() or poi_recall.DEFAULT_CITY
+        self.poi_location = str(os.environ.get("POI_AMAP_LOCATION", "") or "").strip()
+        # 主动召回卡（8 类，card_recall 判断层）：原话级去重（card_sent）+ 条目级去重（card_items，
+        # 同一家店 / 同一个号码 / 同一首歌…不因读心反复提起而反复弹）+ 一句一代（recall_gen 判超时/作废）。
+        self.card_sent = {seat: "" for seat in DUAL_SEATS}
+        self.card_items = {seat: {} for seat in DUAL_SEATS}
+        self.recall_gen = {seat: 0 for seat in DUAL_SEATS}
         self.car_log: list = []                                  # 车说过的最近几句（详情对照）
 
     # ---- 派发 / 时钟 ----
@@ -2675,11 +2686,192 @@ class NeixinxiZoom:
         except Exception:
             pass
         self.push_mind_scenes()
+        self._recall_card(seat, text)
         self.settle_memory(seat, text, now)
         self.speech.note_turn_closed(seat)
         with self.formal_lock:
             self._formal_enqueue(seat, text)
         Thread(target=self._maybe_formal, args=(seat,), daemon=True).start()
+    # ---- 主动召回卡：收住后等读心落地 → 先过「是不是在对车说」→ 再过 8 卡判断（后台线程，不堵判停/读心） ----
+    def _recall_card(self, seat, text):
+        """这句收住：排队一次 8 卡召回（原话级去重）。判断全在后台线程做，不堵判停 / 读心。"""
+        from shared.text import normalize
+        body = (text or "").strip()
+        if not normalize(body):
+            return False
+        prev = self.card_sent.get(seat) or ""
+        if self._duplicate_reason(body, prev) is not None:
+            return False
+        self.card_sent[seat] = body
+        with self.memory_lock:
+            self.recall_gen[seat] += 1
+            gen = self.recall_gen[seat]
+            since_seq = self.mind.result_seq()
+        Thread(target=self._recall_card_worker, args=(seat, body, gen, since_seq), daemon=True).start()
+        return True
+
+    def _wait_recall_scene(self, seat, fragment, gen, since_seq):
+        """等「这句收住触发的读心」落地，返回 `(scene, None)`；等不到 / 被更新一句取代就 `(None, reason)`。
+
+        与记忆那一路 `_wait_close_scene` 同一套等待样板（话里没要点、读心里有时，必须等这句读心落地再判）。
+        """
+        from shared.text import normalize
+        closed_norm = normalize(fragment)
+
+        def same(text):
+            other = normalize(text or "")
+            return bool(other) and (other == closed_norm or other.startswith(closed_norm)
+                                    or closed_norm.startswith(other))
+
+        if self.mind.engine is None:
+            snap = self.mind.snapshot()
+            if snap["seats"][seat]["speaking"]:
+                return None, "still_speaking"
+            scene = self.mind.scene_snapshot()
+            return (scene, None) if scene else (None, "no_scene")
+        deadline = time.monotonic() + NEIXINXI_MEMORY_CLOSE_WAIT_S
+        while time.monotonic() < deadline:
+            if self.done or self.recall_gen[seat] != gen:
+                return None, "superseded"
+            for item in self.mind.close_results():
+                if (int(item.get("seq") or 0) > since_seq and item.get("seat") == seat
+                        and same(item.get("text"))):
+                    snap = self.mind.snapshot()
+                    if snap["seats"][seat]["speaking"]:
+                        return None, "still_speaking"
+                    scene = self.mind.scene_snapshot()
+                    return (scene, None) if scene else (None, "no_scene")
+            time.sleep(0.05)
+        return None, "mind_timeout"
+
+    def _recall_card_worker(self, seat, body, gen, since_seq):
+        """后台：等读心落地 → 「是不是在对车说」闸门 → card_recall 判断 → 装配 → 推 `recall_card`。"""
+        scene, _skip = self._wait_recall_scene(seat, body, gen, since_seq)
+        if scene is None:
+            return
+        if self.done or self.recall_gen[seat] != gen:
+            return
+        # 硬门槛①：先走现网已有的「是不是在对车说 / 接不接」。对车说 → 车直接响应、跳过出卡判断，
+        # 不再让 card_recall 另猜一遍（不两路各自猜）。接不接不可用（None）才落到 card_recall 自己的兜底。
+        accept_fn = (self.speech.judges or {}).get("accept") if self.speech is not None else None
+        accept = None
+        try:
+            verdict = accept_fn(body, scene=scene, seat=seat) if accept_fn else None
+            accept = bool(verdict.get("accept")) if isinstance(verdict, dict) else None
+        except Exception as error:  # noqa: BLE001 - 接不接失败不拖垮召回
+            app.logger.warning("neixinxi recall accept failed: %s", type(error).__name__)
+            accept = None
+        if accept is True:
+            self._on_event({"event": "recall_gate_skip", "t_ms": self.now_ms(), "shared": True,
+                            "seat_id": seat, "reason": "to_car", "text": body[:200],
+                            "note": "对车说：车直接响应，跳过主动召回卡"})
+            app.logger.warning("neixinxi recall gate skip (to_car): %s", body[:80])
+            return
+        # 硬门槛②：不是对车说 → 模型看「人说的话 + 读心旁白」决定出不出、出哪种。
+        scene_text = (scene.get("summary") or scene.get("desc") or "").strip()
+        try:
+            intent = card_recall.decide(body, scene_text, seat)
+        except Exception as error:  # noqa: BLE001 - 召回失败不回写产品页主链
+            app.logger.warning("neixinxi card decide failed: %s", type(error).__name__)
+            return
+        if not intent:
+            return
+        card = self._assemble_card(seat, intent)
+        if not card:
+            return
+        key = card.get("dedup_key") or ""
+        if key and self._card_dup(seat, card["kind"], key):
+            app.logger.warning("neixinxi recall dedup skip: %s %s", card["kind"], key[:40])
+            return
+        self._on_event({"event": "recall_card", "t_ms": self.now_ms(), "shared": True,
+                        "seat_id": seat, "card": card})
+        app.logger.warning("neixinxi recall_card: %s | %s", card["kind"], body[:80])
+
+    @staticmethod
+    def _card_key(intent):
+        """条目级去重键：同一项（同一家店 / 同一个号码 / 同一首歌…）不因反复提起而反复弹卡。"""
+        kind = intent.get("kind")
+        if kind == "poi":
+            return intent.get("keyword") or ""
+        if kind == "phone":
+            return intent.get("phone") or ""
+        if kind == "temp":
+            return (intent.get("temp_direction") or "") or (intent.get("temp_note") or "")
+        if kind == "calendar":
+            return (intent.get("cal_title") or "") + "|" + (intent.get("cal_note") or "")
+        if kind == "music":
+            return intent.get("song") or ""
+        if kind == "seat":
+            return (intent.get("seat_reason") or "") + "|" + (intent.get("seat_target") or "")
+        if kind == "air":
+            return intent.get("air_note") or ""
+        if kind == "note":
+            return (intent.get("note_title") or "") + "|" + (intent.get("note_text") or "")
+        return ""
+
+    def _card_dup(self, seat, kind, key):
+        """返回 True = 这一项已弹过（不重复弹）；否则记下并放行。"""
+        with self.memory_lock:
+            last = self.card_items.setdefault(seat, {}).get(kind)
+            if last == key:
+                return True
+            self.card_items[seat][kind] = key
+            return False
+
+    def _assemble_card(self, seat, intent):
+        """把 card_recall 的 intent 装配成页面 `recall_card` 载荷；地点对不上 / 不合法返回 None。"""
+        kind = intent.get("kind")
+        if kind == "poi":
+            keyword = intent.get("keyword") or ""
+            resolved = card_recall.resolve_poi(keyword, city=self.poi_city, location=self.poi_location)
+            if not resolved:
+                app.logger.warning("neixinxi poi unmatched (不出卡): %s", keyword)
+                return None
+            meta = resolved.get("type") or "地点"
+            if resolved.get("city"):
+                meta = "%s · %s" % (meta, resolved.get("city"))
+            return {"kind": "poi", "kicker": "地点召回", "title": resolved.get("name") or keyword,
+                    "line": resolved.get("address") or "地址未提供", "meta": meta, "button": "去这里",
+                    "keyword": keyword, "name": resolved.get("name"),
+                    "location": resolved.get("location"),
+                    "distance_m": resolved.get("distance_m"),
+                    "dedup_key": self._card_key(intent)}
+        if kind == "phone":
+            number = intent.get("phone") or ""
+            formatted = card_recall.format_phone(number)
+            return {"kind": "phone", "kicker": "直接拨打", "title": formatted or number,
+                    "line": "刚刚在通话里提到的号码", "meta": "点一下即可拨出", "button": "拨打",
+                    "phone": number, "dedup_key": self._card_key(intent)}
+        if kind == "temp":
+            return {"kind": "temp", "kicker": "温度调节", "title": "座舱 24°C",
+                    "line": intent.get("temp_note") or "车里的人体感不适",
+                    "meta": "可直接调低或调高", "temperature": 24,
+                    "temp_direction": intent.get("temp_direction"),
+                    "dedup_key": self._card_key(intent)}
+        if kind == "calendar":
+            return {"kind": "calendar", "kicker": "待记日程", "title": intent.get("cal_title") or "",
+                    "line": intent.get("cal_note") or "", "meta": "从通话里听到的约定",
+                    "button": "记进日程", "dedup_key": self._card_key(intent)}
+        if kind == "music":
+            return {"kind": "music", "kicker": "想听的歌", "title": intent.get("song") or "",
+                    "line": intent.get("artist") or "", "meta": "闲聊里提到的歌，不是对车下指令",
+                    "button": "播放", "song": intent.get("song"), "dedup_key": self._card_key(intent)}
+        if kind == "seat":
+            target = intent.get("seat_target") or ("主驾" if seat == "D" else "副驾")
+            return {"kind": "seat", "kicker": "座椅舒适", "title": "%s座椅" % target,
+                    "line": intent.get("seat_reason") or "体感不适", "meta": "可打开按摩或加热",
+                    "button": "打开按摩", "button2": "加热", "seat_target": target,
+                    "dedup_key": self._card_key(intent)}
+        if kind == "air":
+            return {"kind": "air", "kicker": "空气流通", "title": intent.get("air_note") or "车里有点闷",
+                    "line": "可以先开一点通风", "meta": "由对话或状态触发，不是对车下指令",
+                    "button": "打开通风", "dedup_key": self._card_key(intent)}
+        if kind == "note":
+            return {"kind": "note", "kicker": "待办提醒", "title": intent.get("note_title") or "",
+                    "line": intent.get("note_text") or "", "meta": "对人叮嘱里听到的提醒",
+                    "button": "记一下", "dedup_key": self._card_key(intent)}
+        return None
+
 
     # ---- 记忆：收住之后 → 读心落地 → 写前快判断 → 通过才落一刀；页面显示「记忆里查回来」的内容 ----
     @staticmethod
@@ -3356,6 +3548,7 @@ class NeixinxiZoom:
             pass
         # 记忆：收住只是「有资格」——先攒句，等这次收住触发的读心落地，再做写前快判断；
         # 通过才写一刀，写完把记忆查回来推页面（同一条写入路径 / 同一套送法；不收住不写）。
+        self._recall_card(seat, text)
         self.settle_memory(seat, text, self.now_ms())
         # 这一句收住：轮次 +1，冷场从「中枢最后一句」或「人最后一句」起算（与主链同一条）
         self.speech.note_turn_closed(seat)
