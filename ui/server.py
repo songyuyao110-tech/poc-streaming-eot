@@ -1938,6 +1938,9 @@ NEIXINXI_SETTLE_QUIET_MS = 1200   # 收住后这席不再出新字，这么久�
 #   - 两席几乎是同一句（像漏音）：只把更像本席的那一路写入，另一路不写；分不清是谁说的，不写。
 #   - 页面显示的必须是 `recall` 查回来的内容，不是把读心旁白再贴一次冒充「记下了」。
 NEIXINXI_MEMORY_CLOSE_WAIT_S = 8.0    # 等「这次收住触发的那份读心」落地的上限（等不到不写）
+# 出卡单独一条等待上限（2026-12-03）：原来与写记忆共用 8 秒，比读心自己的 30 秒超时还严。
+# 读心 9 秒就是常态波动，8 秒会把「判断都对、只差旁白」的句子丢掉。这里放宽到 12 秒。
+NEIXINXI_RECALL_CLOSE_WAIT_S = 12.0
 NEIXINXI_MEMORY_LEAK_WINDOW_MS = 5000  # 两席几乎同一句的串音对照窗（临时本地规则，不是音频分离）
 NEIXINXI_MEMORY_MAX_CHARS = 120       # 攒句上限：超了留最近这些字（只作兜底，正常一两段）
 # 纯应声（「哦」「嗯」「好的」这类）：不往攒句里塞、不构成有效信息（离线快判断也按这条）。
@@ -2764,7 +2767,7 @@ class NeixinxiZoom:
                 return None, "still_speaking"
             scene = self.mind.scene_snapshot()
             return (scene, None) if scene else (None, "no_scene")
-        deadline = time.monotonic() + NEIXINXI_MEMORY_CLOSE_WAIT_S
+        deadline = time.monotonic() + NEIXINXI_RECALL_CLOSE_WAIT_S
         while time.monotonic() < deadline:
             if self.done or self.recall_gen[seat] != gen:
                 return None, "superseded"
@@ -2779,15 +2782,8 @@ class NeixinxiZoom:
             time.sleep(0.05)
         return None, "mind_timeout"
 
-    def _recall_card_worker(self, seat, body, gen, since_seq):
-        """后台：等读心落地 → 「是不是在对车说」闸门 → card_recall 判断 → 装配 → 推 `recall_card`。"""
-        scene, _skip = self._wait_recall_scene(seat, body, gen, since_seq)
-        if scene is None:
-            return
-        if self.done or self.recall_gen[seat] != gen:
-            return
-        # 硬门槛①：先走现网已有的「是不是在对车说 / 接不接」。对车说 → 车直接响应、跳过出卡判断，
-        # 不再让 card_recall 另猜一遍（不两路各自猜）。接不接不可用（None）才落到 card_recall 自己的兜底。
+    def _recall_card_blocks_on_car(self, seat, body, scene):
+        """硬门槛①「是不是在对车说」。True = 对车说（跳过出卡），并已发 `recall_gate_skip`。"""
         accept_fn = (self.speech.judges or {}).get("accept") if self.speech is not None else None
         accept = None
         try:
@@ -2796,20 +2792,53 @@ class NeixinxiZoom:
         except Exception as error:  # noqa: BLE001 - 接不接失败不拖垮召回
             app.logger.warning("neixinxi recall accept failed: %s", type(error).__name__)
             accept = None
-        if accept is True:
-            self._on_event({"event": "recall_gate_skip", "t_ms": self.now_ms(), "shared": True,
-                            "seat_id": seat, "reason": "to_car", "text": body[:200],
-                            "note": "对车说：车直接响应，跳过主动召回卡"})
-            app.logger.warning("neixinxi recall gate skip (to_car): %s", body[:80])
-            return
-        # 硬门槛②：不是对车说 → 模型看「人说的话 + 读心旁白」决定出不出、出哪种。
-        scene_text = (scene.get("summary") or scene.get("desc") or "").strip()
+        if accept is not True:
+            return False
+        self._on_event({"event": "recall_gate_skip", "t_ms": self.now_ms(), "shared": True,
+                        "seat_id": seat, "reason": "to_car", "text": body[:200],
+                        "note": "对车说：车直接响应，跳过主动召回卡"})
+        app.logger.warning("neixinxi recall gate skip (to_car): %s", body[:80])
+        return True
+
+    def _recall_card_worker(self, seat, body, gen, since_seq):
+        """后台：先按原话判 → 判不出才等读心旁白再判 → 对车说闸门 → 装配 → 推 `recall_card`。
+
+        2026-12-03（先判后校）：原来一律先等旁白，读心一慢（>12s）这张卡就没了——哪怕原话本身
+        已经够判（「我腰有点酸」「电话是 183…」）。现在先只用原话判一次：判得出就立刻出卡；
+        只有原话判不出（要靠读心补，比如「晚上吃点什么吧」+ 旁白「想去星巴克」）才等旁白。
+        """
+        # ① 只用原话判（不等旁白）。这一步对车说指令也会返回 none，交给下面闸门兜底。
         try:
-            intent = card_recall.decide(body, scene_text, seat)
+            intent = card_recall.decide(body, "", seat)
         except Exception as error:  # noqa: BLE001 - 召回失败不回写产品页主链
             app.logger.warning("neixinxi card decide failed: %s", type(error).__name__)
-            return
+            intent = None
+        scene = None
+        gate_done = False
         if not intent:
+            # ② 原话判不出：先过「对车说」闸门（对车指令也会落到这里），别白等 12 秒旁白。
+            if self._recall_card_blocks_on_car(seat, body, None):
+                return
+            gate_done = True
+            # ③ 才等这句读心落地（话里没要点、读心里有的那类）
+            scene, _skip = self._wait_recall_scene(seat, body, gen, since_seq)
+            if scene is None:
+                app.logger.warning("neixinxi recall no scene (%s): %s", _skip, body[:60])
+                return
+            scene_text = (scene.get("summary") or scene.get("desc") or "").strip()
+            try:
+                intent = card_recall.decide(body, scene_text, seat)
+            except Exception as error:  # noqa: BLE001
+                app.logger.warning("neixinxi card decide failed: %s", type(error).__name__)
+                return
+        if not intent:
+            # 2026-12-03：模型判「不出卡」原来完全静默，查不到原因。
+            app.logger.warning("neixinxi recall none: %s", body[:60])
+            return
+        if self.done or self.recall_gen[seat] != gen:
+            return
+        # 硬门槛：对车说 → 车直接响应，跳过出卡（快速路径没有旁白，就按空旁白判）
+        if not gate_done and self._recall_card_blocks_on_car(seat, body, scene):
             return
         card = self._assemble_card(seat, intent)
         if not card:
