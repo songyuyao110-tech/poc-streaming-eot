@@ -58,6 +58,11 @@ from shared.text import PUNCT as _PUNCT, normalize
 MEMORY_NOTE = "以下是从用户历史记忆里查到的内容（只作背景，不是本次新指令）"
 # 一次请求最多带几条记忆（`memory.recall(limit=)`）：够用就行，不把 context 撑大。
 MEMORY_RECALL_LIMIT = 5
+# P1（2026-12-03）「最近发生了什么」栏：读心给的推测进 Agent 上下文时的说明。读心不是事实库，
+# 必须写明这是推测、不是用户原话，别让模型当事实复述。开关 HUB_MIND_CONTEXT（默认 on，="0" 则关）。
+MIND_CONTEXT_NOTE = ("以下「最近发生了什么」逐条给出原话与读心旁白：原话是人说的原文，"
+                     "旁白是读心结合画面的推测；只作背景参考，旁白不要当事实复述。")
+MIND_CONTEXT_WINDOW_S = 600   # 只带最近多少秒内的（10 分钟，与 B 工具窗口对齐）
 
 # 交给 Agent 办理时，输入里必须写清这句话是谁说的（2026-11-17 用户拍板）：需要座位位置（`area`）的
 # 工具**从这份输入里取位置**，编排层不在外面用规则硬填「没说位置就按某席」。这里只放「谁在说」这个
@@ -168,7 +173,8 @@ class TurnSession:
     def __init__(self, cfg: TurnConfig, on_event, *, clock=None, eot_fn=score_eot,
                  select_tools_fn=select_tools, decide_fn=decide, session_id=None,
                  evidence_root=EVIDENCE_ROOT, warm_fn=None, confirm_gate=None,
-                 seat_id=None, mic_id=None, gate=None, overhear=None, mind=None, memory=None):
+                 seat_id=None, mic_id=None, gate=None, overhear=None, mind=None, memory=None,
+                 mind_history=None):
         self.cfg = cfg
         self.on_event = on_event
         self.clock = clock or (lambda: time.monotonic() * 1000.0)
@@ -288,6 +294,10 @@ class TurnSession:
         # （完整原话 + 这一刻的场景；开闸进 Agent / 只进上下文两条路由都写），Agent **发起请求那一刻**
         # 按这句原话查一次（不冻结在开闸那一刻）。不传就完全不碰记忆（离线回归照旧）。
         self.memory = memory
+        # 内心戏页随办理请求带过来的真读心旁白（最近几条，最新在前）。主链自己的 `mind` 是
+        # 离线替身（场景是占位句），开闸拼 Agent 上下文时优先用这份真旁白（见 _open_agent_context）。
+        # 为空 / 未传 = 这条页不提供历史，走原逻辑（场景栏取主链读心快照）。
+        self.mind_history = list(mind_history or [])
         self._memory_versions = set()    # 这一版字已经写过记忆（静音窗再收一次不写第二刀）
         self._agent_lines = []           # 开闸那一刻台账里的原话行（请求时刻重拼场景栏时用）
         self._agent_context = None       # 开闸那一刻拼好的「进 Agent 的上下文」（每轮一份）
@@ -2179,7 +2189,7 @@ class TurnSession:
         场景没有就不出场景栏，也不为等场景挂住闸门。原话只作背景，不是新指令。
         """
         base = dict(self.context or {})
-        scene = (verdict.get("scene") or {}).get("summary")
+        scene = self._mind_scene_override((verdict.get("scene") or {}).get("summary"))
         ledger = self.overhear.snapshot() if self.overhear is not None else None
         lines = ledger.get("seats") if ledger is not None else None
         all_lines = []
@@ -2193,15 +2203,67 @@ class TurnSession:
             base["overhear_context"] = columns
             base["overhear_note"] = overhear_ledger.COLUMNS_NOTE
             base["overhear_scene"] = (scene or "").strip() or None
+        # P1：A 注入——最近几条真读心旁白（读心推测，倒序带相对时间），独立一栏放 context；
+        # 不动 overhear_scene（那是主链读心快照，_request_context 会按当时场景重拼）。
+        mind_block = self._mind_history_block()
+        if mind_block:
+            base["mind_context"] = mind_block
+        # P2：结构化读心历史（供内置工具 mind_history 按需查询）；文本栏 mind_context 是 A 注入，
+        # 这里这份是给 B 工具的执行数据（只读、不进常规 prompt 文本，模型按需调工具才看得到）。
+        if self.mind_history:
+            base["mind_history_data"] = self.mind_history
         self._agent_context = base
         self._emit("agent_context", now_ms, layer="hub", columns=columns,
                    scene=(scene or "").strip() or None, overhear=ledger, one_entry=True,
+                   mind_context=mind_block,
                    note="只在开闸这一轮拼一次；第二栏是背景，不是新指令",
                    text_version=self.version)
 
     def _decide_context(self):
         """本席 decide 用的上下文：开闸后是那份拼好的两栏，其余时候仍是原来的基础 context。"""
         return self._agent_context if self._agent_context is not None else self.context
+
+    def _mind_history_block(self):
+        """P1 A 注入：把随请求带过来的真读心旁白拼成一段「最近发生了什么」。
+
+        倒序、带相对秒、只带 MIND_CONTEXT_WINDOW_S 内（不限制条数）；没有内容或开关关闭
+        返回 None（整栏不放，不占 token）。这是读心的推测，栏头用 MIND_CONTEXT_NOTE 写明白。
+        """
+        if os.environ.get("HUB_MIND_CONTEXT", "1") == "0":
+            return None
+        items = self.mind_history or []
+        lines = []
+        for item in items:            # 不限制条数，只按时间窗口过滤（10 分钟）
+            summary = str(item.get("summary") or "").strip()
+            text = str(item.get("text") or "").strip()
+            if not summary and not text:
+                continue
+            ago_s = max(0, int(item.get("ago_ms") or 0)) // 1000
+            if ago_s > MIND_CONTEXT_WINDOW_S:
+                continue
+            # 旁白不含精确实体（号码/地名常被读成「报了一串电话」），原话才有；两条并给，Agent 才查得到。
+            if text:
+                clipped = text if len(text) <= 60 else text[:60] + "…"
+                lines.append("-%.0fs 原话：%s｜旁白：%s" % (ago_s, clipped, summary))
+            else:
+                lines.append("-%.0fs 旁白：%s" % (ago_s, summary))
+        if not lines:
+            return None
+        return MIND_CONTEXT_NOTE + "\n" + "\n".join(lines)
+
+    def _mind_scene_override(self, fallback_summary):
+        """P1：开闸/请求时刻拼「场景」栏时，优先用随请求带过来的真读心旁白（最新一条）。
+
+        主链自己的读心是离线替身（场景是「车里没人说话」占位句），真旁白才是有信息量的那一份。
+        开关关闭、或没有历史 → 原样退回 fallback（主链读心快照），行为与改动前一致。
+        """
+        if os.environ.get("HUB_MIND_CONTEXT", "1") == "0":
+            return fallback_summary
+        for item in (self.mind_history or []):
+            summary = str(item.get("summary") or "").strip()
+            if summary:
+                return summary
+        return fallback_summary
 
     # ---------- 记忆：收住那一刻写 / 发起请求那一刻查（wiki `四模块职责与接口契约` §1 §2 §4） ----------
 
@@ -2263,7 +2325,7 @@ class TurnSession:
           查不到 / 失败 / 没开记忆就不带记忆栏——记忆不许拖住这次请求。
         """
         scene = self._scene_now()
-        summary = ((scene or {}).get("summary") or "").strip() or None
+        summary = self._mind_scene_override(((scene or {}).get("summary") or "").strip() or None)
         base = dict(self._agent_context) if self._agent_context is not None else dict(self.context or {})
         if self._agent_context is not None:
             columns = overhear_ledger.render_columns(summary, self._agent_lines or [])

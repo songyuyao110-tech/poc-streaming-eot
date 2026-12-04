@@ -76,14 +76,18 @@ def hub_memory(session_id: str, user_id: str | None = None, **kwargs) -> Any:
     return build_store(session_id=session_id, user_id=user_id, **kwargs)
 
 
-def hub_seat_extra(gates: dict[str, Any], ledger=None, mind=None, memory=None):
+def hub_seat_extra(gates: dict[str, Any], ledger=None, mind=None, memory=None, mind_history=None):
     """每席拿到自己的闸门（场景由这份读心统一给），并挂上同一份旁听台账、读心与记忆。
 
     中枢把一句收住（判停给说完 / 静音窗收口）时，会调 `mind.on_utterance_close(席别)` 让它用
     「完整出字 + 当时画面」读一次（wiki `[[读心请求时机]]`）。单向通知，读心仍不等中枢。
     同一刻记忆写一刀（原话 + 这一刻的场景）；Agent 发起请求那一刻再按这句原话查一次。
+
+    `mind_history`（2026-12-03）：内心戏页随办理请求带过来的**真读心旁白**（最近几条）。
+    主链自己的 `mind` 是离线替身（场景是占位句），这字段让 Agent 开闸时能拼进真场景。
     """
     return lambda seat: {"gate": gates[seat],
                          **({"overhear": ledger} if ledger is not None else {}),
                          **({"mind": mind} if mind is not None else {}),
-                         **({"memory": memory} if memory is not None else {})}
+                         **({"memory": memory} if memory is not None else {}),
+                         **({"mind_history": mind_history} if mind_history else {})}

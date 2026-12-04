@@ -456,6 +456,7 @@ def dual_stream():
         cfg = TurnConfig.from_dict(config)
         mock = bool(body.get("mock"))
         deadline_ms = int(body.get("deadline_ms") or 30000)
+        mind_history = body.get("mind_history") or []
     except (TypeError, ValueError) as error:
         return jsonify({"error": type(error).__name__ + ": " + str(error)}), 400
     session_id = "duo-ui-" + time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
@@ -469,7 +470,7 @@ def dual_stream():
         app.logger.warning("memory(memos): %s", memory.status())
     kwargs = {"seat_cfg": cfg, "on_event": queue.put, "session_id": session_id,
               "evidence_root": EVIDENCE_ROOT,
-              "seat_extra": _hub_seat_extra(gates, ledger, mind, memory)}
+              "seat_extra": _hub_seat_extra(gates, ledger, mind, memory, mind_history=mind_history)}
     if mock:
         full_texts = [rows[-1]["text"] for seat in plan
                       for rows in [[row for row in timeline
@@ -2509,6 +2510,34 @@ class NeixinxiZoom:
                         "truth": "页面判断超时；主链照常自己决定"}
             time.sleep(0.05)
 
+    def _page_mind_history(self):
+        """页面最近几次收住的真读心旁白（最多 5 条，倒序），随办理请求带给主链。
+
+        主链 /api/session/dual/stream 里的读心是离线替身（场景是「车里没人说话」占位句）；
+        这里把**页面真模型**已经落地的旁白带过去，Agent 开闸时才能拿到真场景。
+        `ago_ms` = 相对最近一条的秒数（页面同一时钟内相减，主链不必对齐它自己的时钟）。
+        """
+        try:
+            items = self.mind.close_results() if self.mind is not None else []
+        except Exception:
+            return []
+        picked = []
+        for item in items:              # close_results 本身只留最近 8 条
+            summary = str((item.get("scene") or "")).strip()
+            if not summary:
+                continue
+            picked.append({"seat": item.get("seat"),
+                           "text": str(item.get("text") or "").strip(),
+                           "summary": summary,
+                           "at_ms": int(item.get("at_ms") or 0)})
+        if not picked:
+            return []
+        last_at = picked[-1]["at_ms"]
+        for one in picked:
+            one["ago_ms"] = max(0, last_at - one["at_ms"])
+        picked.reverse()                       # 最新在前
+        return picked
+
     def _formal_worker(self, seat, text, page_accept=None):
         """把这一句交给主链（`/api/session/dual/stream`，与测试台同一个入口）：真实判断 + 主链闸 + Agent。
 
@@ -2537,7 +2566,9 @@ class NeixinxiZoom:
                 "updates": [{"t_ms": 0, "text": text, "final": True}],
                 "vad": [{"t_ms": 0, "kind": "speech_start"},
                         {"t_ms": 1, "kind": "speech_end"}],
-            }}}
+            }},
+                # 真旁白随请求带给主链（主链自己的读心是离线替身）；供开闸时拼进 Agent 上下文。
+                "mind_history": self._page_mind_history()}
             # 验收 seam：云端没有 LLM 凭据时用 `NEIXINXI_FORMAL_MOCK=1` 走主链自带的离线
             # mock（判停/选工具/决策同形）；默认不开，正式路径仍是真判断 + 真 Agent。
             if os.environ.get("NEIXINXI_FORMAL_MOCK") == "1":

@@ -723,7 +723,10 @@ class MindReading:
                     "source": (out.get("engine") or {}).get("source"),
                     "fallback": bool((out.get("engine") or {}).get("fallback")),
                 })
-                del self._close_results[:-8]
+                # 只留最近 10 分钟内的：按时间不按条数（读心历史回查窗口 600s）
+                cutoff = self._now_ms() - 600_000
+                self._close_results[:] = [it for it in self._close_results
+                                           if int(it.get("at_ms") or 0) >= cutoff]
             self._llm_inflight = None
             # 这一份结果已经出过：记进「前几次的结果」，下一判断要把它带上（自身不重复带自己，
             # 因为下一次请求的 prior_results 是在 `_schedule` 那一刻取的，见下）。

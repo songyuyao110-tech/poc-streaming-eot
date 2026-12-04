@@ -175,6 +175,53 @@ def score_tools(snapshot, utterance, context, *, mock=False):
                     "kev_stage2_concurrency": 1 if len(batches) == 1 else 2, "kev_http_pool_size": 2}
 
 
+# P2（2026-12-03）「查读心」内置工具：Agent 在决策时能主动查「刚才读心看到了什么」。
+# 只在上下文里带 `mind_history_data`（结构化最近旁白）时才把这条工具放进可选集，
+# 正常请求根本看不见它（不污染其它路径的披露面）。它是只读查询，不产生业务动作。
+MIND_HISTORY_TOOL = {
+    "name": "mind_history",
+    "description": "查询最近 N 秒内读心（结合车内画面与说话）给出的场景推测；只读、不产生任何业务动作。用在你不确定刚才车里发生了什么、需要结合读心背景再决定时。",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "window_s": {"type": "integer", "minimum": 0, "maximum": 600,
+                         "description": "往前查多少秒，缺省 600（最多 10 分钟）"},
+        },
+        "additionalProperties": False,
+    },
+}
+MIND_HISTORY_NAME = "mind_history"
+
+
+def _query_mind_history(items, arguments):
+    """执行内置工具 `mind_history`：按 window_s / limit 过滤，返回给模型读的文本。
+
+    `items` = context 里的结构化最近旁白（最新在前，带 ago_ms/相对秒）。与 TurnSession 的
+    注入栏同源（随办理请求带过来的真读心旁白），不是调用读心模型、不产生业务动作。
+    """
+    args = arguments or {}
+    window_s = int(args.get("window_s") or 600)
+    rows = []
+    for item in items:
+        ago_s = max(0, int(item.get("ago_ms") or 0)) // 1000
+        if ago_s > window_s:
+            continue
+        summary = str(item.get("summary") or "").strip()
+        text = str(item.get("text") or "").strip()
+        if not summary and not text:
+            continue
+        # 旁白不含精确实体，原话才有；两条并给，查「刚才的电话号码/行程」才拿得到数字与地名。
+        # 只按时间窗口过滤，不限制条数（唯一约束是 10 分钟）。
+        if text:
+            clipped = text if len(text) <= 60 else text[:60] + "…"
+            rows.append("-%.0fs 原话：%s；旁白：%s" % (ago_s, clipped, summary))
+        else:
+            rows.append("-%.0fs 旁白：%s" % (ago_s, summary))
+    if not rows:
+        return "最近 %ds 内没有原话与读心记录。" % window_s
+    return "最近 %ds 内的原话与读心（旁白是推测，非事实）：\n" % window_s + "\n".join(rows)
+
+
 def decision_from_response(response, schemas, *, native_schemas=None, utterance=None):
     if response.get("model") != os.environ["SLOW_MODEL"]:
         raise ValueError("Wrong decision response model")
@@ -190,6 +237,11 @@ def decision_from_response(response, schemas, *, native_schemas=None, utterance=
     decision = {"kind": "ask_user" if call["name"] == "ask_user" else "done" if call["name"] == "finish" else "tool_call",
                 "tool": call["name"], "arguments": call["input"], "response_model": response["model"]}
     if decision["kind"] == "tool_call":
+        if call["name"] == MIND_HISTORY_NAME:
+            # 内置只读工具：没有 native schema、不做 references 校验、不产生业务动作。
+            # 它由 decide 在检测到上下文带读心历史时追加进 schemas，不来自 KEV 短名单。
+            decision.update(argument_mode="concrete_parameters", builtin=True, execution_ready=False)
+            return decision
         native = {t["name"]: t["parameters"] for t in native_schemas or []}
         if call["name"] not in native or not isinstance(utterance, str):
             raise ValueError("Selection requires native schemas and the original utterance")
@@ -279,11 +331,17 @@ def decide(utterance, selected, schemas, tool_set=TOOL_SET, context=None, *, nat
         raise ValueError("Unknown tool set: only " + TOOL_SET + " is available")
     context = dict(context) if context is not None else {
         "home_address_configured": True, "company_address_configured": True, "synthetic": True}
+    # P2：结构化读心历史从 context 里**剥出来**——只给内置工具执行器用，不进 brief（LLM prompt）。
+    # A 注入的 mind_context 文本已经足够给模型当摘要；结构化全量若再进 prompt 会重复且撑爆 token。
+    mind_history_data = context.pop("mind_history_data", None) if isinstance(context, dict) else None
+    decide_schemas = list(schemas)
+    if mind_history_data:
+        decide_schemas = [t for t in decide_schemas if t.get("name") != MIND_HISTORY_NAME] + [MIND_HISTORY_TOOL]
     fields = {}
     stage = time.monotonic()
     brief = {"original_utterance": utterance, "context": context, "completed_steps": [], "selected_tools": selected,
              "tool_set": UPSTREAM_SELECTION_PROFILE, "available_domains": list(available_domains or []),
-             "decision_contract": "严格一个已披露业务下一步；受支持但缺信息用ask_user；不支持/越权/LIVE用finish(reason=明确拒绝)。不执行、不编造ID、不把未执行动作说成完成。"}
+             "decision_contract": "严格一个已披露业务下一步；受支持但缺信息用ask_user；不支持/越权/LIVE用finish(reason=明确拒绝)。不执行、不编造ID、不把未执行动作说成完成。若用户只是回顾/复述刚才对话里已经出现的事实（电话号码、日程、名字、数值等），且你已从上下文或读心历史里读到确切内容，就直接用 ask_user 的 question 字段完整回答那个事实，不要反问「要读出还是拨打」、不要选业务工具、不要编造。"}
     if mock:
         if selected:
             decision = {"kind": "tool_call", "tool": selected[0], "arguments": {}}
@@ -292,11 +350,14 @@ def decide(utterance, selected, schemas, tool_set=TOOL_SET, context=None, *, nat
                         "arguments": {"question": "没有召回可用工具；请补充要执行的操作。"}}
         fields["decision_head"] = "mock"
     else:
-        try:
+        def _slow_decide(msgs, brf):
             existing_slow_configuration()
+            resp = slow_turn(brf, msgs, decide_schemas, single_next_step=True)
+            return decision_from_response(resp, decide_schemas, native_schemas=native_schemas,
+                                          utterance=utterance)
+        try:
             fields["decision_head"] = "project_existing_litellm"
-            response = slow_turn(brief, [{"role": "user", "content": utterance}], schemas, single_next_step=True)
-            fields["decision_response"] = response
+            decision = _slow_decide([{"role": "user", "content": utterance}], brief)
         except (FileNotFoundError, ModelError, httpx2.HTTPError, httpx2.InvalidURL) as error:
             # Only unavailable transport/config may fall back; invalid model/schema is a result error.
             if isinstance(error, ModelError) and not str(error).startswith(("Slow model transport failed", "LiteLLM configuration required")):
@@ -316,8 +377,20 @@ def decide(utterance, selected, schemas, tool_set=TOOL_SET, context=None, *, nat
             decision = {"kind": "ask_user", "tool": "ask_user", "selected_tool": answer["choice"],
                         "arguments": {"question": f"临时决策头选择了 {answer['choice']}，但不能生成参数；请确认调用参数。"},
                         "confidence": answer["confidence"], "probabilities": answer["probabilities"], "parameters_generated": False}
-        else:
-            decision = decision_from_response(response, schemas, native_schemas=native_schemas, utterance=utterance)
+        # P2：第一轮就调了 mind_history → 执行查询，回灌一次，再决定（最多一轮，防死循环）。
+        if decision.get("tool") == MIND_HISTORY_NAME:
+            result_text = _query_mind_history(mind_history_data or [], decision.get("arguments") or {})
+            fields["mind_query"] = {"tool": MIND_HISTORY_NAME,
+                                    "arguments": decision.get("arguments"),
+                                    "result": result_text}
+            brief2 = dict(brief)
+            brief2["completed_steps"] = list(brief2.get("completed_steps") or []) + [
+                {"tool": MIND_HISTORY_NAME, "result": result_text}]
+            msgs2 = [{"role": "user", "content": utterance},
+                     {"role": "user", "content": "（上一步用 mind_history 查到读心结果如下，据此决定业务下一步，"
+                                                "不要再调用 mind_history：）\n" + result_text}]
+            fields["decision_head"] = "mind_history_loop"
+            decision = _slow_decide(msgs2, brief2)
     fields["decision"] = decision
     fields["decision_latency_ms"] = (time.monotonic() - stage) * 1000
     return {"decision": decision, "llm_ms": fields["decision_latency_ms"], "log_fields": fields}
