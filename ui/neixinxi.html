@@ -100,6 +100,23 @@
       letter-spacing:.06em;text-shadow:0 0 2px #2a1810,1.5px 1.5px 0 #2a1810,-1.5px 1.5px 0 #2a1810,
       1.5px -1.5px 0 #2a1810,-1.5px -1.5px 0 #2a1810,0 8px 18px rgba(0,0,0,.5);
       will-change:transform,opacity;opacity:0}
+  /* 旁白词块弹入：落地带回弹，整条只弹一次 */
+  @keyframes dmPop{
+    0%{opacity:0;transform:translateY(14px) scale(.35) rotate(-9deg);filter:blur(9px)}
+    62%{opacity:1;transform:translateY(0) scale(1.16) rotate(2deg);filter:blur(0)}
+    100%{opacity:1;transform:translateY(0) scale(1) rotate(0);filter:blur(0)}
+  }
+  .dm .w{display:inline-block;opacity:0;
+         animation:dmPop .46s cubic-bezier(.16,1.5,.32,1) forwards;
+         will-change:transform,opacity,filter}
+  /* 落定后持续摆动：每个词块幅度/周期/相位都不同，不整齐才不呆 */
+  @keyframes dmSway{
+    from{transform:rotate(calc(var(--a, 3deg) * -1)) scale(var(--s, 1))}
+    to  {transform:rotate(var(--a, 3deg)) scale(var(--s, 1))}
+  }
+  .dm .wi{display:inline-block;
+          animation:dmSway var(--sw,1.4s) ease-in-out var(--sd,0s) infinite alternate;
+          will-change:transform}
 
   /* ---------- 下方两路：人说的话（只有人，没有判断标签） ---------- */
   .sub{position:absolute;bottom:34px;z-index:45;width:min(38vw,620px);padding:14px 20px 16px;
@@ -1350,6 +1367,17 @@
   // ---------- 读心：飘过去的弹幕（车看见的场景，不是标题、也不是判断） ----------
   const DM_LANES = [0.13, 0.21, 0.29];
   let dmLane = 0;
+  // 旁白切词：按标点断开，再按 2–3 字粗切，每个词块单独弹入（见 @keyframes dmPop）
+  function dmChunks(s) {
+    const out = [];
+    let cur = '';
+    for (const ch of Array.from(s)) {
+      cur += ch;
+      if (cur.length >= 3 || '，。、；：！？…'.includes(ch)) { out.push(cur); cur = ''; }
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [s];
+  }
   function mindLine(text) {
     const body = shortenNarration(text);
     if (!body || body === state.lastNarration) return;
@@ -1357,28 +1385,57 @@
     const layer = $('mindLayer');
     const el = document.createElement('div');
     el.className = 'dm';
-    el.textContent = '读心：' + body;
     const width = layer.clientWidth, height = window.innerHeight;
     el.style.fontSize = Math.max(18, Math.min(30, Math.round(width / 60))) + 'px';
     el.style.top = Math.round(height * DM_LANES[dmLane++ % DM_LANES.length]) + 'px';
-    el.style.left = '100%';                       // 从画面右边缘进场
-    el.style.opacity = '0';
+    // 词块依次弹入；1.2 秒内第二条起直接落定，不再弹（读心很密，全弹会抽搐）
+    const now = (window.performance || Date).now();
+    const rapid = now - (state.lastDmAt || 0) < 1200;
+    state.lastDmAt = now;
+    // 外层 .w 负责「弹入」，内层 .wi 负责「摆动」——两层分开，transform 不打架
+    const mkChunk = (txt, jitterSize) => {
+      const w = document.createElement('span');
+      w.className = 'w';
+      const inner = document.createElement('span');
+      inner.className = 'wi';
+      inner.textContent = txt;
+      inner.style.setProperty('--sw', (1.0 + Math.random() * 1.0).toFixed(2) + 's');   // 周期 1.0–2.0s
+      inner.style.setProperty('--a', (1.8 + Math.random() * 2.4).toFixed(2) + 'deg');  // 幅度 1.8–4.2°
+      inner.style.setProperty('--sd', (-Math.random() * 1.4).toFixed(2) + 's');        // 负延迟＝错开相位
+      // 每块随机的轻微缩放：不改字号、不影响行高，只让落点参差
+      inner.style.setProperty('--s', jitterSize ? (0.94 + Math.random() * 0.18).toFixed(3) : '1');
+      w.appendChild(inner);
+      return w;
+    };
+    const lead = mkChunk('读心：', false);
+    if (rapid) { lead.style.opacity = '1'; lead.style.animation = 'none'; }
+    el.appendChild(lead);
+    dmChunks(body).forEach((c, i) => {
+      const w = mkChunk(c, true);
+      if (rapid) { w.style.opacity = '1'; w.style.animation = 'none'; }
+      else w.style.animationDelay = (60 + i * 90) + 'ms';
+      el.appendChild(w);
+    });
+    el.style.opacity = '1';
     layer.appendChild(el);
     // 画面上最多留 4 条：再多的先去掉，别糊成一片
     while (layer.children.length > 4) layer.firstElementChild.remove();
     const own = el.getBoundingClientRect().width;
-    // 整条先落在画面里（靠右），再慢慢往左飘：截图 / 抬眼看都能读到，不是从画面外挤进来
-    const inset = 72 + Math.round(Math.random() * Math.min(240, width * 0.12));
-    el.style.left = Math.max(48, width - own - inset) + 'px';
-    el.getBoundingClientRect();                   // 先落位，再上过渡
-    el.style.transition = 'opacity .45s ease';
-    el.style.opacity = '.96';
-    setTimeout(() => {                            // 停一下再往左飘（弹幕那种飘法）
-      el.style.transition = 'transform 14s linear, opacity 14s linear';
-      el.style.transform = 'translateX(' + (-Math.round(width * 0.34)) + 'px)';
+    // 横向随机：45% 靠左 / 45% 靠右 / 10% 居中（原来只从右边算，所以永远在右侧）
+    const gap = 48 + Math.round(Math.random() * Math.min(160, width * 0.08));
+    const roll = Math.random();
+    let left;
+    if (roll < 0.45) left = gap;                                  // 左
+    else if (roll < 0.90) left = width - own - gap;               // 右
+    else left = Math.round((width - own) / 2);                     // 中
+    el.style.left = Math.max(24, Math.min(left, width - own - 24)) + 'px';
+    // 停 5 秒后整体上浮淡出（不再是弹幕那种向左飘 14 秒）
+    setTimeout(() => {
+      el.style.transition = 'opacity .5s ease, transform .5s ease';
       el.style.opacity = '0';
-    }, 900);
-    setTimeout(() => el.remove(), 16000);
+      el.style.transform = 'translateY(-12px)';
+    }, 5200);
+    setTimeout(() => el.remove(), 6000);
     state.lastScene = body;
     $('d-scene').textContent = '读心：' + body;
     const hint = $('hint');
@@ -2752,7 +2809,7 @@
     if (!socket) return;
     // 与屏上同一套取景：视频 object-fit:cover 到 16:9 舞台，这里把源中心按同一比例裁成 16:9 再缩到
     // 320×180 —— 送进读心的就是页上看到的那一块（彩色，不转灰阶、不二次放大）。
-    const cw = 320, ch = 180;
+    const cw = 640, ch = 360;   // 2026-12-03：320×180 → 640×360（实测读心时延几乎不变：1.48s → 1.66s）
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
     const ctx = canvas.getContext('2d');
     const vw = video.videoWidth, vh = video.videoHeight;
